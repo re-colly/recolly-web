@@ -1,0 +1,500 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/fraunces";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+/*
+ * Recolly themes. Pick one with data-theme on <html>:
+ *   recall   (default) ink and lime, Space Grotesk
+ *   notebook paper and forest green, Fraunces serif
+ *   signal   black terminal, amber and cyan, all mono
+ * Every component reads these tokens, so a theme is only this block.
+ */
+:root,
+[data-theme="recall"] {
+  --canvas: #0b0e14;
+  --surface: #0f131b;
+  --surface-2: #1a2130;
+  --line: #1f2633;
+  --ink: #e8ecf3;
+  --muted: #8a93a6;
+  --accent: #c6f432;
+  --accent-fg: #0b0e14;
+  --accent-soft: rgb(198 244 50 / 0.1);
+  --accent-2: #9db4ff;
+  --accent-2-soft: rgb(157 180 255 / 0.12);
+  --warn: #ffc24f;
+  --warn-soft: rgb(255 194 79 / 0.12);
+  --danger: #ff6b6b;
+  --danger-soft: rgb(255 107 107 / 0.12);
+  --agent-bg: #121722;
+  --agent-line: #2f3d1c;
+  --f-display: "Space Grotesk Variable", "Inter Variable", sans-serif;
+  --f-body: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --f-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 14px;
+  --r-2xl: 18px;
+  --r-avatar: 30%;
+  color-scheme: dark;
+}
+
+[data-theme="notebook"] {
+  --canvas: #f6f1e7;
+  --surface: #efe8da;
+  --surface-2: #e6decd;
+  --line: #d9cfbc;
+  --ink: #1e2420;
+  --muted: #5c6660;
+  --accent: #1f4d3a;
+  --accent-fg: #f6f1e7;
+  --accent-soft: rgb(31 77 58 / 0.09);
+  --accent-2: #b4471a;
+  --accent-2-soft: rgb(180 71 26 / 0.1);
+  --warn: #8a5a00;
+  --warn-soft: rgb(243 217 164 / 0.55);
+  --danger: #b3261e;
+  --danger-soft: rgb(179 38 30 / 0.08);
+  --agent-bg: #fffdf7;
+  --agent-line: #d9cfbc;
+  --f-display: "Fraunces Variable", Georgia, serif;
+  --f-body: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --r-sm: 3px;
+  --r-md: 4px;
+  --r-lg: 5px;
+  --r-xl: 6px;
+  --r-2xl: 8px;
+  --r-avatar: 999px;
+  color-scheme: light;
+}
+
+[data-theme="signal"] {
+  --canvas: #050505;
+  --surface: #0a0a0a;
+  --surface-2: #151515;
+  --line: #262626;
+  --ink: #e6e6e6;
+  --muted: #8c8c8c;
+  --accent: #ffb000;
+  --accent-fg: #050505;
+  --accent-soft: rgb(255 176 0 / 0.1);
+  --accent-2: #7cf0ff;
+  --accent-2-soft: rgb(124 240 255 / 0.1);
+  --warn: #ff7a45;
+  --warn-soft: rgb(255 122 69 / 0.12);
+  --danger: #ff5c5c;
+  --danger-soft: rgb(255 92 92 / 0.1);
+  --agent-bg: #0d0a03;
+  --agent-line: #4d3a0d;
+  --f-display: "JetBrains Mono Variable", ui-monospace, monospace;
+  --f-body: "JetBrains Mono Variable", ui-monospace, monospace;
+  --f-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --r-sm: 0px;
+  --r-md: 0px;
+  --r-lg: 0px;
+  --r-xl: 0px;
+  --r-2xl: 0px;
+  --r-avatar: 0px;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-2: var(--accent-2);
+  --color-accent-2-soft: var(--accent-2-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-agent: var(--agent-bg);
+  --color-agent-line: var(--agent-line);
+  --font-sans: var(--f-body);
+  --font-mono: var(--f-mono);
+  --font-display: var(--f-display);
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-xl: var(--r-xl);
+  --radius-2xl: var(--r-2xl);
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+[data-theme="signal"] body {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Thin scrollbars that follow the theme */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+/* ---------- Theme atmosphere ---------- */
+
+/* Notebook: a faint paper grain. */
+[data-theme="notebook"] body {
+  background-image: radial-gradient(rgb(30 36 32 / 0.035) 1px, transparent 1px);
+  background-size: 4px 4px;
+}
+
+/* Signal: scanlines and a slow moving scan bar. */
+[data-theme="signal"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 100;
+  background: repeating-linear-gradient(to bottom, rgb(255 255 255 / 0.025) 0 1px, transparent 1px 3px);
+}
+[data-theme="signal"] body::before {
+  content: "";
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 120px;
+  pointer-events: none;
+  z-index: 100;
+  background: linear-gradient(to bottom, transparent, rgb(255 176 0 / 0.03), transparent);
+  animation: scan 7s linear infinite;
+}
+
+/* ---------- Logo (one per theme; CSS shows the right one) ---------- */
+.logo-notebook,
+.logo-signal {
+  display: none;
+}
+[data-theme="notebook"] .logo-recall,
+[data-theme="signal"] .logo-recall {
+  display: none;
+}
+[data-theme="notebook"] .logo-notebook,
+[data-theme="signal"] .logo-signal {
+  display: block;
+}
+.logo-loop {
+  transform-origin: 16px 16px;
+  transition: transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.logo:hover .logo-loop {
+  transform: rotate(-360deg);
+}
+.logo-busy .logo-loop {
+  animation: spin-back 1.4s linear infinite;
+}
+.logo-page {
+  transform-origin: 9px 29px;
+}
+.logo:hover .logo-page,
+.logo-busy .logo-page {
+  animation: pageflip 1.2s ease-in-out infinite;
+}
+.logo-caret {
+  animation: blink 1s steps(1) infinite;
+}
+
+/* ---------- Motion ---------- */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ink {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes glitch {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+    filter: hue-rotate(90deg);
+  }
+  30% {
+    opacity: 1;
+    transform: translateX(3px);
+  }
+  60% {
+    transform: translateX(-1px);
+  }
+  100% {
+    transform: none;
+    filter: none;
+  }
+}
+@keyframes shimmer {
+  0% {
+    background-position: -200px 0;
+  }
+  100% {
+    background-position: 200px 0;
+  }
+}
+@keyframes trail {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes spin-back {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+@keyframes pageflip {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes scan {
+  from {
+    transform: translateY(-120px);
+  }
+  to {
+    transform: translateY(100vh);
+  }
+}
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+/* New messages rise in. */
+.msg-enter {
+  animation: rise 0.35s ease-out both;
+}
+
+/* Agent answers enter in each theme's own way. */
+.agent-enter {
+  animation: rise 0.5s ease-out both;
+}
+[data-theme="notebook"] .agent-enter {
+  animation: ink 0.9s ease-out both;
+}
+[data-theme="signal"] .agent-enter {
+  animation: glitch 0.45s steps(6) both;
+}
+
+/* Text that shimmers while something is working (thinking, typing, indexing). */
+.shimmer {
+  background: linear-gradient(90deg, var(--muted) 0, var(--ink) 50%, var(--muted) 100%);
+  background-size: 200px 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.6s linear infinite;
+}
+
+.trail-line {
+  stroke-dasharray: 4 4;
+  animation: trail 0.8s linear infinite;
+}
+
+button[aria-pressed="true"].react-pill {
+  animation: pop 0.3s ease-out;
+}
+
+.menu-in {
+  animation: menu-in 0.14s ease-out both;
+  transform-origin: top left;
+}
+dialog[open] {
+  animation: menu-in 0.18s ease-out both;
+  transform-origin: center;
+}
+
+.pulse-ring {
+  animation: pulse-ring 1.8s ease-out infinite;
+}
+
+/* Streaming caret, added after the last rendered block */
+.stream-caret > :last-child::after {
+  content: "▍";
+  margin-left: 1px;
+  color: var(--accent);
+  animation: blink 1s steps(1) infinite;
+}
+
+/* ---------- Agent answer card ---------- */
+.agent-card {
+  background: var(--agent-bg);
+  border: 1px solid var(--agent-line);
+  border-radius: var(--r-2xl);
+}
+[data-theme="notebook"] .agent-card {
+  box-shadow:
+    0 1px 0 var(--line),
+    0 6px 0 -3px #e9e1d1;
+}
+[data-theme="signal"] .agent-card {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Sources: a trail above the answer (recall), side notes (notebook), a source list (signal). */
+.agent-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.agent-trail {
+  order: -1;
+}
+@media (min-width: 1100px) {
+  [data-theme="notebook"] .agent-body.has-sources {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 210px;
+    gap: 24px;
+  }
+  [data-theme="notebook"] .agent-trail {
+    order: 0;
+    border-left: 1px dashed var(--line);
+    padding-left: 16px;
+  }
+}
+[data-theme="signal"] .agent-trail {
+  order: 1;
+}
+.trail-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.trail-connector {
+  flex: 0 0 28px;
+  height: 2px;
+}
+[data-theme="notebook"] .trail-connector,
+[data-theme="signal"] .trail-connector {
+  display: none;
+}
+[data-theme="notebook"] .trail-list,
+[data-theme="signal"] .trail-list {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.trail-label {
+  display: none;
+}
+[data-theme="notebook"] .trail-label,
+[data-theme="signal"] .trail-label {
+  display: block;
+}
+[data-theme="signal"] .trail-chip {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent-2);
+}
+[data-theme="signal"] .trail-chip::before {
+  content: "↳ ";
+  color: var(--muted);
+}
+[data-theme="notebook"] .trail-list li {
+  max-width: 100%;
+}
+[data-theme="notebook"] .trail-chip {
+  max-width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-style: italic;
+  color: var(--accent);
+  text-align: left;
+}
+
+/* Shiki code colours (rendered with defaultColor: false) */
+.code-shiki pre {
+  background: transparent !important;
+}
+.code-shiki span {
+  color: var(--shiki-dark);
+}
+[data-theme="notebook"] .code-shiki span {
+  color: var(--shiki-light);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

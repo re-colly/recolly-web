@@ -1,0 +1,176 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { api, realtime } from "@/lib/api";
+import type { Channel, Id, Message, PrivateMessage, ServerEvent } from "@/lib/contract";
+import type { RealtimeStatus } from "@/lib/realtime";
+import { useUi } from "@/lib/store";
+
+/** Query keys in one place so cache updates stay consistent. */
+export const qk = {
+  me: ["me"] as const,
+  workspaces: ["workspaces"] as const,
+  workspace: (id: Id) => ["workspace", id] as const,
+  members: (ws: Id) => ["members", ws] as const,
+  channels: (ws: Id) => ["channels", ws] as const,
+  messages: (ch: Id) => ["messages", ch] as const,
+  conversations: (ws: Id) => ["conversations", ws] as const,
+  privateMessages: (conv: Id) => ["private-messages", conv] as const,
+  repos: (ws: Id) => ["repos", ws] as const,
+  myKeys: ["my-keys"] as const,
+};
+
+export const useMe = () => useQuery({ queryKey: qk.me, queryFn: () => api.me() });
+export const useWorkspaces = () => useQuery({ queryKey: qk.workspaces, queryFn: () => api.listWorkspaces() });
+export const useWorkspace = (id: Id) => useQuery({ queryKey: qk.workspace(id), queryFn: () => api.getWorkspace(id) });
+export const useMembers = (ws: Id) => useQuery({ queryKey: qk.members(ws), queryFn: () => api.listMembers(ws) });
+export const useChannels = (ws: Id) => useQuery({ queryKey: qk.channels(ws), queryFn: () => api.listChannels(ws) });
+export const useConversations = (ws: Id) =>
+  useQuery({ queryKey: qk.conversations(ws), queryFn: () => api.listPrivateConversations(ws) });
+export const useRepos = (ws: Id) => useQuery({ queryKey: qk.repos(ws), queryFn: () => api.listRepositories(ws) });
+export const useMyKeys = () => useQuery({ queryKey: qk.myKeys, queryFn: () => api.listMyKeys() });
+
+const PAGE = 30;
+
+/** Loaded messages of a channel, oldest first (top-level and thread replies). */
+export function useMessages(ch: Id) {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: qk.messages(ch),
+    queryFn: async () => {
+      const page = await api.listMessages(ch, { limit: PAGE });
+      qc.setQueryData(["messages-cursor", ch], page.nextCursor);
+      return page.items;
+    },
+  });
+}
+
+/** "Load older messages": fetches the page before the oldest loaded message. */
+export function useLoadOlder(ch: Id) {
+  const qc = useQueryClient();
+  const { data: cursor } = useQuery<string | null>({ queryKey: ["messages-cursor", ch], queryFn: () => null, enabled: false });
+  const [loading, setLoading] = useState(false);
+  async function loadOlder() {
+    if (!cursor || loading) return;
+    setLoading(true);
+    try {
+      const page = await api.listMessages(ch, { before: cursor, limit: PAGE });
+      qc.setQueryData<Message[]>(qk.messages(ch), (l) => [...page.items, ...(l ?? []).filter((m) => !page.items.some((x) => x.id === m.id))]);
+      qc.setQueryData(["messages-cursor", ch], page.nextCursor);
+    } finally {
+      setLoading(false);
+    }
+  }
+  return { hasMore: !!cursor, loading, loadOlder };
+}
+
+export const useWorkspaceKeys = (ws: Id) =>
+  useQuery({ queryKey: ["workspace-keys", ws], queryFn: () => api.listWorkspaceKeys(ws) });
+
+export const usePrivateMessages = (conv: Id) =>
+  useQuery({ queryKey: qk.privateMessages(conv), queryFn: () => api.listPrivateMessages(conv) });
+
+type AnyMsg = Message | PrivateMessage;
+function patchById<T extends AnyMsg>(list: T[] | undefined, id: Id, fn: (m: T) => T): T[] | undefined {
+  if (!list) return list;
+  let hit = false;
+  const next = list.map((m) => {
+    if (m.id !== id) return m;
+    hit = true;
+    return fn(m);
+  });
+  return hit ? next : list;
+}
+
+/**
+ * Connects the socket and applies server events to the query cache.
+ * Mount once, in the app shell.
+ */
+export function useRealtimeSync() {
+  const qc = useQueryClient();
+  const setAgentError = useUi((s) => s.setAgentError);
+
+  useEffect(() => {
+    realtime.connect();
+    const off = realtime.onEvent((e: ServerEvent) => {
+      const patchAll = (id: Id, fn: (m: AnyMsg) => AnyMsg) => {
+        qc.setQueriesData<Message[]>({ queryKey: ["messages"] }, (l) => patchById(l, id, fn as (m: Message) => Message));
+        qc.setQueriesData<PrivateMessage[]>({ queryKey: ["private-messages"] }, (l) =>
+          patchById(l, id, fn as (m: PrivateMessage) => PrivateMessage),
+        );
+      };
+      switch (e.type) {
+        case "message.created": {
+          const m = e.message;
+          if (m.author.type === "user") useUi.getState().clearTyping(m.channelId, m.author.user.id);
+          qc.setQueryData<Message[]>(qk.messages(m.channelId), (l) => {
+            if (!l || l.some((x) => x.id === m.id)) return l;
+            let next = [...l, m];
+            if (m.threadRootId) {
+              next = next.map((x) => (x.id === m.threadRootId ? { ...x, replyCount: x.replyCount + 1 } : x));
+            }
+            return next;
+          });
+          // Live unread count for channels that are not open (F10).
+          const myId = (qc.getQueryData(qk.me) as { id: Id } | null | undefined)?.id;
+          if (m.author.type === "user" && m.author.user.id !== myId && !m.threadRootId && useUi.getState().activeChannelId !== m.channelId) {
+            qc.setQueriesData<Channel[]>({ queryKey: ["channels"] }, (l) =>
+              l?.map((c) => (c.id === m.channelId ? { ...c, unreadCount: c.unreadCount + 1 } : c)),
+            );
+          }
+          // Private chats: the conversation id arrives as channelId (see mock-api.ts).
+          qc.setQueryData<PrivateMessage[]>(qk.privateMessages(m.channelId), (l) => {
+            if (!l || l.some((x) => x.id === m.id)) return l;
+            return [
+              ...l,
+              {
+                id: m.id,
+                conversationId: m.channelId,
+                role: m.author.type === "agent" ? "agent" : "user",
+                body: m.body,
+                status: m.status,
+                citations: m.citations,
+                createdAt: m.createdAt,
+              },
+            ];
+          });
+          break;
+        }
+        case "message.delta":
+          patchAll(e.messageId, (m) => ({ ...m, body: m.body + e.chunk, status: "streaming" }));
+          break;
+        case "message.completed":
+          patchAll(e.messageId, (m) => ({ ...m, body: e.body, citations: e.citations, status: "complete" }));
+          break;
+        case "message.updated":
+          setAgentError(e.message.id, null);
+          qc.setQueryData<Message[]>(qk.messages(e.message.channelId), (l) =>
+            patchById(l, e.message.id, () => e.message),
+          );
+          break;
+        case "message.deleted":
+          qc.setQueryData<Message[]>(qk.messages(e.channelId), (l) => l?.filter((m) => m.id !== e.messageId));
+          break;
+        case "agent.error":
+          setAgentError(e.messageId, { reason: e.reason, detail: e.detail });
+          patchAll(e.messageId, (m) => ({ ...m, status: "failed" }));
+          break;
+        case "typing": {
+          const myId = (qc.getQueryData(qk.me) as { id: Id } | null | undefined)?.id;
+          if (e.userId !== myId) useUi.getState().markTyping(e.channelId, e.userId);
+          break;
+        }
+      }
+    });
+    return () => {
+      off();
+    };
+  }, [qc, setAgentError]);
+}
+
+export function useRealtimeStatus(): RealtimeStatus {
+  const [status, setStatus] = useState<RealtimeStatus>(realtime.status());
+  useEffect(() => realtime.onStatus(setStatus), []);
+  return status;
+}
