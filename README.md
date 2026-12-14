@@ -6,7 +6,6 @@ decisions, bugs and reasoning.
 
 ## Repository
 
-- [`frontend/`](frontend/) — Next.js web app
 - [`backend/`](backend/) — FastAPI API, WebSocket service and workers
 - [`docs/specs/`](docs/specs/) — product requirements and technical design
 - [`docs/superpowers/plans/`](docs/superpowers/plans/) — implementation plans
@@ -15,7 +14,8 @@ decisions, bugs and reasoning.
 
 The MVP build plan is at
 [`docs/superpowers/plans/2026-12-10-team-ai-workspace-mvp.md`](docs/superpowers/plans/2026-12-10-team-ai-workspace-mvp.md).
+The current build is backend-only; frontend tasks are deferred.
 
 ## Status
 
-Planning complete. Implementation starts at Task 1 of the plan.
+Backend implementation in progress. Start with `make dev` and `make test`.
