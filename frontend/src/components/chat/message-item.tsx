@@ -3,6 +3,7 @@
 import { AlertTriangle, Copy, Link2, MessageSquareReply, Pencil, RotateCw, SmilePlus, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { AgentErrorReason, Citation, KeyUsed, MessageStatus, Reaction } from "@/lib/contract";
 import { decodeMentions, useMentionData } from "@/lib/mentions";
 import { useUi } from "@/lib/store";
@@ -321,7 +322,7 @@ export function MessageItem({
           )}
         </div>
       )}
-      {menu && (
+      {menu && createPortal(
         <div
           ref={menuRef}
           role="menu"
@@ -382,7 +383,8 @@ export function MessageItem({
               <it.icon size={14} /> {it.label}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
       {canDelete && (
         <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete message?">
