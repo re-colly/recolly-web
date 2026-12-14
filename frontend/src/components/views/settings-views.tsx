@@ -38,7 +38,7 @@ function StandaloneSettings({ title, children }: { title: string; children: Reac
   return (
     <div className="min-h-full bg-canvas">
       <div className="mx-auto max-w-2xl space-y-6 p-4 py-10">
-        <Link href="/" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink">
+        <Link href="/app" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink">
           <ArrowLeft size={14} /> Back to workspace
         </Link>
         <h1 className="font-display text-3xl font-bold tracking-tight">{title}</h1>
@@ -211,7 +211,7 @@ export function AccountView() {
         <ThemeCards />
       </Card>
       <Card title="AI keys" description="Your Gemini or Groq key, and how the workspace key is used as a fallback.">
-        <Link href="/" className="text-sm font-medium text-accent hover:underline">
+        <Link href="/app" className="text-sm font-medium text-accent hover:underline">
           Open AI keys in your workspace settings →
         </Link>
       </Card>

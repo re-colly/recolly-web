@@ -281,7 +281,7 @@ export function LoginView() {
     mutationFn: () => api.login({ email, password }),
     onSuccess: (user) => {
       qc.setQueryData(qk.me, user);
-      router.replace(next ?? "/");
+      router.replace(next ?? "/app");
     },
   });
   const err = login.error instanceof ApiRequestError ? login.error.message : login.error ? "Something went wrong." : null;
@@ -400,7 +400,7 @@ export function NewWorkspaceView() {
           Create and invite people
         </Button>
       </form>
-      <Link href="/" className="block text-center text-sm text-muted hover:text-ink">
+      <Link href="/app" className="block text-center text-sm text-muted hover:text-ink">
         Cancel
       </Link>
     </AuthCard>

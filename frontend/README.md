@@ -17,6 +17,8 @@ npm run dev                  # http://localhost:3000
 
 It runs fully on an in-memory **mock backend**, so no server is needed. Mock data resets when you reload the page.
 
+Routes: `/` is the public landing page (`src/app/page.tsx`, sections in `src/components/landing/`). `/app` sends a signed-in person to their first workspace, or to log in.
+
 Things to try in mock mode:
 
 | Try this | What you see |

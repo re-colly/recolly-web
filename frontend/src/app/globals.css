@@ -336,18 +336,18 @@ body {
 
 /* New messages rise in. */
 .msg-enter {
-  animation: rise 0.35s ease-out both;
+  animation: rise 0.35s ease-out backwards;
 }
 
 /* Agent answers enter in each theme's own way. */
 .agent-enter {
-  animation: rise 0.5s ease-out both;
+  animation: rise 0.5s ease-out backwards;
 }
 [data-theme="notebook"] .agent-enter {
-  animation: ink 0.9s ease-out both;
+  animation: ink 0.9s ease-out backwards;
 }
 [data-theme="signal"] .agent-enter {
-  animation: glitch 0.45s steps(6) both;
+  animation: glitch 0.45s steps(6) backwards;
 }
 
 /* Text that shimmers while something is working (thinking, typing, indexing). */
@@ -388,6 +388,100 @@ dialog[open] {
   margin-left: 1px;
   color: var(--accent);
   animation: blink 1s steps(1) infinite;
+}
+
+/* ---------- Landing page preview story ---------- */
+@keyframes swap-out {
+  0%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.landing-swap-out {
+  animation: swap-out 1.6s linear both;
+}
+.landing-swap-in {
+  animation: fade-in 0.3s ease-out both;
+}
+.landing-type {
+  animation: ink 1.6s linear both;
+}
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+.float {
+  animation: float 6s ease-in-out infinite;
+}
+
+/* ---------- Landing box entrances (see draw-box.tsx) ---------- */
+.draw-rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 0.14 0.86;
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+[data-theme="notebook"] .draw-rect {
+  stroke: var(--ink);
+  stroke-width: 1.4;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  filter: none;
+}
+.draw-marquee {
+  border: 1px dashed var(--accent-2);
+  background: var(--accent-2-soft);
+}
+.draw-marquee::before,
+.draw-marquee::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: var(--canvas);
+  border: 1px solid var(--accent-2);
+}
+.draw-marquee::before {
+  left: -3px;
+  top: -3px;
+}
+.draw-marquee::after {
+  right: -3px;
+  bottom: -3px;
+}
+.type-caret {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.05em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: blink 0.8s steps(1) infinite;
+}
+.draw-tool svg {
+  display: none;
+}
+.draw-tool[data-tool="cursor"] .tool-cursor,
+.draw-tool[data-tool="pencil"] .tool-pencil {
+  display: block;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.35));
 }
 
 /* ---------- Agent answer card ---------- */

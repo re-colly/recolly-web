@@ -19,7 +19,7 @@ export function WorkspaceRail({ activeId }: { activeId: string }) {
 
   return (
     <nav aria-label="Workspaces" className="flex w-[72px] shrink-0 flex-col items-center gap-2.5 border-r border-line bg-canvas py-3">
-      <Link href="/" aria-label="Recolly home" title="Recolly">
+      <Link href="/app" aria-label="Recolly home" title="Recolly">
         <LogoMark size={40} />
       </Link>
       <span aria-hidden className="my-1 h-px w-7 bg-line" />
