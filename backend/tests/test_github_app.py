@@ -1,0 +1,367 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
+from uuid import UUID
+
+from sqlalchemy import select
+
+from app.core.db import set_request_context
+from app.models.repository import (
+    GitHubInstallation,
+    RepoDocument,
+    Repository,
+    RepositoryWorkspace,
+)
+from app.services.github_app import GitHubVerificationError
+from app.services.github_indexer import RepoEntry, index_repository, should_index
+
+
+async def _connect_repo(session, seeded_workspace, installation_id=42, repo_id=99):
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    repository = Repository(
+        workspace_id=seeded_workspace.id,
+        github_repo_id=repo_id,
+        installation_id=installation_id,
+        full_name="acme/widgets",
+        default_branch="main",
+        status="connected",
+        ignore_patterns=[],
+        created_by=seeded_workspace.owner_id,
+    )
+    session.add(repository)
+    await session.flush()
+    session.add(RepositoryWorkspace(repository_id=repository.id, workspace_id=seeded_workspace.id))
+    await session.commit()
+    return repository
+
+
+async def test_unsigned_webhook_is_rejected(client):
+    response = await client.post(
+        "/github/webhooks",
+        content=b'{"installation":{"id":1}}',
+        headers={
+            "X-GitHub-Event": "push",
+            "X-Hub-Signature-256": "sha256=bad",
+        },
+    )
+    assert response.status_code == 401
+
+
+async def test_valid_webhook_for_unlinked_installation_is_ignored(client, monkeypatch):
+    monkeypatch.setattr(
+        "app.api.routes.github.get_settings",
+        lambda: SimpleNamespace(github_webhook_secret="secret"),
+    )
+    body = json.dumps({"installation": {"id": 999}}).encode()
+    signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+    response = await client.post(
+        "/github/webhooks",
+        content=body,
+        headers={
+            "X-GitHub-Event": "push",
+            "X-Hub-Signature-256": signature,
+        },
+    )
+    assert response.status_code == 202
+
+
+async def test_install_url_and_callback_link_installation(
+    client, session, seeded_workspace, auth_headers
+):
+    owner_headers = auth_headers(seeded_workspace.owner_id)
+    response = await client.get(
+        f"/workspaces/{seeded_workspace.id}/github/install-url", headers=owner_headers
+    )
+    assert response.status_code == 200
+    url = response.json()["url"]
+    assert "installations/new" in url
+    state = parse_qs(urlparse(url).query)["state"][0]
+
+    member = await client.get(
+        f"/workspaces/{seeded_workspace.id}/github/install-url",
+        headers=auth_headers(seeded_workspace.member_id),
+    )
+    assert member.status_code == 403
+
+    callback = await client.get(f"/github/callback?installation_id=123&state={state}")
+    assert callback.status_code == 200, callback.text
+    row = await session.scalar(
+        select(GitHubInstallation).where(GitHubInstallation.installation_id == 123)
+    )
+    assert row is not None
+    assert row.workspace_id == seeded_workspace.id
+
+
+async def test_connect_repository_creates_lookup_and_queues_index(
+    client, session, seeded_workspace, auth_headers, monkeypatch
+):
+    queued: list[str] = []
+
+    async def fake_enqueue(repository_id):
+        queued.append(str(repository_id))
+
+    monkeypatch.setattr("app.api.routes.github.enqueue_index", fake_enqueue)
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    session.add(GitHubInstallation(workspace_id=seeded_workspace.id, installation_id=555))
+    await session.commit()
+
+    response = await client.post(
+        f"/workspaces/{seeded_workspace.id}/repositories",
+        json={
+            "github_repo_id": 777,
+            "installation_id": 555,
+            "full_name": "acme/widgets",
+            "default_branch": "main",
+        },
+        headers=auth_headers(seeded_workspace.owner_id),
+    )
+    assert response.status_code == 201, response.text
+    repository_id = response.json()["id"]
+    assert queued == [repository_id]
+    mapping = await session.scalar(
+        select(RepositoryWorkspace).where(RepositoryWorkspace.repository_id == UUID(repository_id))
+    )
+    assert mapping is not None
+
+    listed = await client.get(
+        f"/workspaces/{seeded_workspace.id}/repositories",
+        headers=auth_headers(seeded_workspace.member_id),
+    )
+    assert [item["id"] for item in listed.json()] == [repository_id]
+
+
+async def test_callback_rejects_unverifiable_installation(
+    client, seeded_workspace, auth_headers, monkeypatch
+):
+    owner_headers = auth_headers(seeded_workspace.owner_id)
+    started = await client.get(
+        f"/workspaces/{seeded_workspace.id}/github/install-url", headers=owner_headers
+    )
+    state = parse_qs(urlparse(started.json()["url"]).query)["state"][0]
+
+    async def reject(installation_id: int) -> None:
+        raise GitHubVerificationError("nope")
+
+    monkeypatch.setattr("app.api.routes.github.verify_installation", reject)
+    response = await client.get(f"/github/callback?installation_id=321&state={state}")
+    assert response.status_code == 400
+
+
+async def test_connect_repository_rejects_repo_outside_installation(
+    client, session, seeded_workspace, auth_headers, monkeypatch
+):
+    owner_headers = auth_headers(seeded_workspace.owner_id)
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    session.add(GitHubInstallation(workspace_id=seeded_workspace.id, installation_id=555))
+    await session.commit()
+
+    async def reject(installation_id: int, github_repo_id: int, full_name: str) -> None:
+        raise GitHubVerificationError("nope")
+
+    monkeypatch.setattr("app.api.routes.github.verify_repository_in_installation", reject)
+    response = await client.post(
+        f"/workspaces/{seeded_workspace.id}/repositories",
+        json={
+            "github_repo_id": 777,
+            "installation_id": 555,
+            "full_name": "acme/widgets",
+        },
+        headers=owner_headers,
+    )
+    assert response.status_code == 400
+
+
+async def test_webhook_for_linked_repo_queues_index(client, session, seeded_workspace, monkeypatch):
+    repository = await _connect_repo(session, seeded_workspace)
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    session.add(GitHubInstallation(workspace_id=seeded_workspace.id, installation_id=42))
+    await session.commit()
+
+    queued: list[str] = []
+
+    async def fake_enqueue(repository_id):
+        queued.append(str(repository_id))
+
+    monkeypatch.setattr("app.workers.indexer.enqueue_index", fake_enqueue)
+    monkeypatch.setattr(
+        "app.api.routes.github.get_settings",
+        lambda: SimpleNamespace(github_webhook_secret="secret"),
+    )
+    body = json.dumps(
+        {
+            "installation": {"id": 42},
+            "repository": {"id": 99},
+        }
+    ).encode()
+    signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+    response = await client.post(
+        "/github/webhooks",
+        content=body,
+        headers={
+            "X-GitHub-Event": "push",
+            "X-Hub-Signature-256": signature,
+        },
+    )
+    assert response.status_code == 202
+    assert queued == [str(repository.id)]
+
+
+class FakeClient:
+    files = {
+        ".env": "SECRET=1",
+        ".env.local": "SECRET=2",
+        "package-lock.json": "{}",
+        "README.md": "# Widgets",
+        "src/app.py": "def main():\n    return 1\n",
+        "secrets.txt": "hidden",
+    }
+
+    def __init__(self, installation_id: int) -> None:
+        self.installation_id = installation_id
+
+    async def get_branch_sha(self, full_name: str, branch: str) -> str:
+        return "a" * 40
+
+    async def get_tree(self, full_name: str, ref: str):
+        entries = [
+            RepoEntry(path=path, sha=f"sha-{path}", size=len(content))
+            for path, content in self.files.items()
+        ]
+        entries.append(RepoEntry(path=".gitignore", sha="sha-gitignore", size=20))
+        return entries
+
+    async def get_text(self, full_name: str, path: str, ref: str):
+        if path == ".gitignore":
+            return "secrets.txt\n"
+        return self.files.get(path)
+
+    async def list_issues(self, full_name: str):
+        return []
+
+    async def list_pulls(self, full_name: str):
+        return []
+
+    async def list_commits(self, full_name: str, ref: str):
+        return [{"sha": "a" * 40, "commit": {"message": "initial"}}]
+
+
+async def test_env_and_gitignore_files_are_never_indexed(session, seeded_workspace, monkeypatch):
+    repository = await _connect_repo(session, seeded_workspace)
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", FakeClient)
+
+    async def no_index(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr("app.services.github_indexer.index_memory", no_index)
+    await index_repository(repository.id)
+
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    rows = (
+        (
+            await session.execute(
+                select(RepoDocument).where(RepoDocument.repository_id == repository.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    paths = {row.path for row in rows}
+    assert ".env" not in paths
+    assert ".env.local" not in paths
+    assert "package-lock.json" not in paths
+    assert "secrets.txt" not in paths
+    assert "README.md" in paths
+    assert "src/app.py" in paths
+    assert "commits/" + "a" * 12 in paths
+
+
+async def test_indexer_redacts_secrets_before_storage(session, seeded_workspace, monkeypatch):
+    repository = await _connect_repo(session, seeded_workspace)
+
+    class SecretClient(FakeClient):
+        files = {"config.txt": "token ghp_" + "a" * 36}
+
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", SecretClient)
+
+    async def no_index(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr("app.services.github_indexer.index_memory", no_index)
+    await index_repository(repository.id)
+
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    row = await session.scalar(
+        select(RepoDocument).where(
+            RepoDocument.repository_id == repository.id,
+            RepoDocument.path == "config.txt",
+        )
+    )
+    assert row is not None
+    assert "ghp_" not in row.content
+    assert "[REDACTED:github_token]" in row.content
+
+
+async def test_indexer_redacts_secrets_in_metadata(session, seeded_workspace, monkeypatch):
+    repository = await _connect_repo(session, seeded_workspace)
+    secret = "ghp_" + "b" * 36
+
+    class SecretMetadataClient(FakeClient):
+        async def list_issues(self, full_name: str):
+            return [{"number": 1, "title": "bug", "body": f"secret {secret}"}]
+
+        async def list_pulls(self, full_name: str):
+            return [{"number": 2, "title": "fix", "body": f"secret {secret}"}]
+
+        async def list_commits(self, full_name: str, ref: str):
+            return [{"sha": "b" * 40, "commit": {"message": f"commit {secret}"}}]
+
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", SecretMetadataClient)
+
+    async def no_index(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr("app.services.github_indexer.index_memory", no_index)
+    await index_repository(repository.id)
+
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    rows = (
+        (
+            await session.execute(
+                select(RepoDocument).where(RepoDocument.repository_id == repository.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_path = {row.path: row.content for row in rows}
+    assert secret not in by_path["issues/1"]
+    assert secret not in by_path["pulls/2"]
+    assert secret not in by_path["commits/" + "b" * 12]
+
+
+def test_should_index_rules():
+    assert should_index("src/app.py", size=10)
+    assert not should_index(".env", size=10)
+    assert not should_index("nested/.env.local", size=10)
+    assert not should_index("node_modules/pkg/index.js", size=10)
+    assert not should_index("big.bin", size=2_000_000)
+    assert not should_index("image.png", size=10)
+    assert not should_index("secret.txt", size=10, ignore_patterns=["secret.txt"])

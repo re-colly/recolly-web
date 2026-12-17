@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import WorkspaceContext, get_current_user, require_workspace_role
+from app.core.config import get_settings
+from app.core.db import get_session
+from app.models.user import User
+from app.schemas.private_chat import (
+    ConversationCreate,
+    ConversationOut,
+    PrivateMessageCreate,
+    PrivateMessageOut,
+    ShareCreate,
+    ShareOut,
+)
+from app.services.channels import ChannelError
+from app.services.events import publish_event
+from app.services.private_chat import (
+    PrivateChatError,
+    create_conversation,
+    get_conversation,
+    list_conversations,
+    list_messages,
+    post_message,
+)
+from app.services.providers.base import NoProviderKeyError
+from app.services.shares import ShareError, share_conversation, unshare
+from app.workers.queue import enqueue_agent_job, enqueue_share_index
+
+router = APIRouter(tags=["private-chat"])
+
+
+def _error(exc: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=getattr(exc, "status_code", 400),
+        detail=getattr(exc, "detail", "error"),
+    )
+
+
+def _private_event(message) -> dict:
+    return {
+        "id": str(message.id),
+        "workspace_id": str(message.workspace_id),
+        "conversation_id": str(message.conversation_id),
+        "role": message.role,
+        "body": message.body,
+        "citations": message.citations,
+        "status": message.status,
+        "created_at": message.created_at,
+    }
+
+
+@router.post(
+    "/workspaces/{workspace_id}/private-conversations",
+    response_model=ConversationOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create(
+    payload: ConversationCreate,
+    ctx: WorkspaceContext = Depends(require_workspace_role()),
+    session: AsyncSession = Depends(get_session),
+) -> ConversationOut:
+    conversation = await create_conversation(
+        session, workspace_id=ctx.workspace_id, user_id=ctx.user.id, title=payload.title
+    )
+    await session.commit()
+    return ConversationOut.model_validate(conversation)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/private-conversations",
+    response_model=list[ConversationOut],
+)
+async def index(
+    ctx: WorkspaceContext = Depends(require_workspace_role()),
+    session: AsyncSession = Depends(get_session),
+) -> list[ConversationOut]:
+    conversations = await list_conversations(
+        session, workspace_id=ctx.workspace_id, user_id=ctx.user.id
+    )
+    return [ConversationOut.model_validate(conversation) for conversation in conversations]
+
+
+@router.get(
+    "/private-conversations/{conversation_id}/messages",
+    response_model=list[PrivateMessageOut],
+)
+async def messages(
+    conversation_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[PrivateMessageOut]:
+    try:
+        await get_conversation(session, conversation_id=conversation_id, user_id=user.id)
+        rows = await list_messages(session, conversation_id=conversation_id)
+    except PrivateChatError as exc:
+        raise _error(exc) from None
+    return [PrivateMessageOut.model_validate(row) for row in rows]
+
+
+@router.post(
+    "/private-conversations/{conversation_id}/messages",
+    response_model=PrivateMessageOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def send(
+    conversation_id: UUID,
+    payload: PrivateMessageCreate,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> PrivateMessageOut:
+    try:
+        conversation = await get_conversation(
+            session, conversation_id=conversation_id, user_id=user.id
+        )
+        message = await post_message(
+            session, conversation=conversation, user=user, body=payload.body
+        )
+    except PrivateChatError as exc:
+        await session.rollback()
+        raise _error(exc) from None
+    await session.commit()
+    await publish_event(
+        conversation.workspace_id,
+        "private",
+        conversation.id,
+        {"type": "message.created", "message": _private_event(message)},
+    )
+    await enqueue_agent_job(
+        workspace_id=conversation.workspace_id,
+        scope_type="private",
+        scope_id=conversation.id,
+        message_id=message.id,
+        asker_id=user.id,
+    )
+    return PrivateMessageOut.model_validate(message)
+
+
+@router.post(
+    "/private-conversations/{conversation_id}/share",
+    response_model=ShareOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def share(
+    conversation_id: UUID,
+    payload: ShareCreate,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> ShareOut:
+    inline = get_settings().run_jobs_inline
+    try:
+        conversation = await get_conversation(
+            session, conversation_id=conversation_id, user_id=user.id
+        )
+        share_row = await share_conversation(
+            session,
+            conversation=conversation,
+            message_ids=payload.message_ids,
+            target_scope_type=payload.target_scope_type,
+            target_scope_id=payload.target_scope_id,
+            shared_by=user.id,
+            index_content=inline,
+        )
+    except (PrivateChatError, ShareError, ChannelError) as exc:
+        await session.rollback()
+        raise _error(exc) from None
+    except NoProviderKeyError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from None
+    await session.commit()
+    if not inline:
+        await enqueue_share_index(share_id=share_row.id, shared_by=user.id)
+    return ShareOut(
+        id=share_row.id,
+        source_conversation_id=share_row.source_conversation_id,
+        target_scope_type=share_row.target_scope_type,
+        target_scope_id=share_row.target_scope_id,
+        copied_message_ids=share_row.copied_message_ids,
+        created_at=share_row.created_at,
+    )
+
+
+@router.delete("/shares/{share_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_share(
+    share_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    try:
+        await unshare(session, share_id=share_id, user_id=user.id)
+    except ShareError as exc:
+        await session.rollback()
+        raise _error(exc) from None
+    await session.commit()

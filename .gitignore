@@ -11,6 +11,9 @@ htmlcov/
 # Environment and local data
 .env
 .env.local
+.env.production
+.env.staging
+.env.*.local
 *.sqlite3
 
 # Node (frontend deferred)

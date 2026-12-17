@@ -1,32 +1,152 @@
 # Recolly — Backend
 
-The server-side application for Recolly.
+FastAPI API, WebSocket service, RQ worker and PostgreSQL/pgvector data layer for
+Recolly.
 
-## Overview
+## Requirements
 
-This folder contains the backend codebase. It is responsible for the API,
-business logic, data storage, and integrations used by the frontend.
+- Python 3.12
+- Docker + Docker Compose for local PostgreSQL 16 (pgvector) and Redis 7
+- `make` (optional; commands are listed inline below)
 
-## Getting Started
+## Local setup
 
-> Setup instructions will be added once the backend stack is chosen.
+From the repository root:
+
+```bash
+cp .env.example .env
+make up
+make install
+make migrate
+make dev
+```
+
+`make up` starts PostgreSQL on `localhost:5433` (database/user/password
+`recolly`) and Redis on `localhost:6380`. The schema-owner URL is
+`DATABASE_URL`; runtime API requests connect as the non-owner `recolly_app` role
+via `APP_DATABASE_URL`, so PostgreSQL RLS is always enforced.
+
+Without Docker, point `DATABASE_URL`, `APP_DATABASE_URL` and `REDIS_URL` at your
+own PostgreSQL 16 + pgvector and Redis instances, then run:
 
 ```bash
 cd backend
-# install dependencies
-# start the development server
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/alembic upgrade head
+.venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
-## Project Structure
+Initialize new databases with `docker/postgres/init.sql` (or an equivalent
+managed-provider script) so the `vector` extension, `recolly_app` role and
+grants/default privileges exist before migrations.
+
+## Configuration
+
+All settings are Pydantic settings read from the environment and `.env` files
+(`backend/.env` or repository-root `.env`). See `.env.example` for local values
+and `.env.production.example` for production placeholders. Important settings:
+
+- `DATABASE_URL` — schema-owner migration/bootstrap connection.
+- `APP_DATABASE_URL` — non-owner runtime connection (subject to RLS).
+- `REDIS_URL` — caching, rate limits, WebSocket fan-out and RQ jobs.
+- `JWT_SECRET`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`,
+  `FRONTEND_ORIGIN`, `COOKIE_SECURE`.
+- `KEK_MASTER_KEY` — base64 32-byte master key for the provider-key vault.
+- `GEMINI_*`, `GROQ_*`, `EMBEDDING_DIM` — provider endpoints/models.
+- `RUN_JOBS_INLINE` — `true` for local dev (background asyncio tasks);
+  `false` in production so the API enqueues to RQ and the worker consumes.
+- GitHub OAuth/App values (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
+  `GITHUB_OAUTH_REDIRECT_URL`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
+  `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_API_BASE_URL`).
+- `LOG_FORMAT` — `text` locally, `json` in production.
+- `METRICS_ENABLED` — serves Prometheus-style text metrics at `GET /metrics`.
+
+Production and staging startup fail closed when `JWT_SECRET` is weak or still a
+placeholder, `KEK_MASTER_KEY` is missing/invalid, `RUN_JOBS_INLINE` is true or
+`COOKIE_SECURE` is false.
+
+## Worker
+
+When `RUN_JOBS_INLINE=false`, run the RQ worker separately with the same
+environment and image:
+
+```bash
+cd backend
+.venv/bin/python -m app.workers.runner
+```
+
+The worker listens on the default RQ queue used by agent replies, channel
+message memory indexing, asynchronous share indexing and GitHub repository
+indexing. Inline mode is only intended for local development/tests; when it is
+enabled, message/share indexing runs as in-process background tasks and share
+indexing runs synchronously so validation errors surface in the API response.
+
+## API overview
+
+- Health/metrics: `GET /health`, `GET /metrics`
+- Auth: `POST /auth/signup`, `POST /auth/login`, `POST /auth/refresh`,
+  `POST /auth/logout`, `GET /auth/me`, `GET /auth/github`,
+  `GET /auth/github/callback`
+- Provider keys: `POST/GET/DELETE /me/keys`
+- Workspaces/invites: `/workspaces`, `/workspaces/{id}/invites`, `/invites/{token}/accept`
+- Channels/messages: `/workspaces/{id}/channels`, `/channels/{id}/...`, `/messages/{id}`
+- Private chats/shares: `/workspaces/{id}/private/conversations`, private message
+  routes and share/unshare routes
+- Realtime: `/ws` (JWT first-frame auth)
+- GitHub: install URL/callback, repository connect/list, webhook receiver and PR
+  review route; GitHub access is read-only.
+
+## Tests and gates
+
+Tests require PostgreSQL + pgvector and Redis, and run Alembic migrations against
+the test database. From the repository root:
+
+```bash
+make lint                 # ruff check
+make test                 # full backend suite
+make test-permissions     # pytest -m permissions (release blocker)
+make test-injection       # prompt-injection red-team suite
+make verify               # lint + unit/integration + permissions + injection
+make smoke                # smoke-test a running API (use --base-url for remote)
+```
+
+Useful direct commands:
+
+```bash
+cd backend
+.venv/bin/ruff check app tests
+.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q -m permissions
+.venv/bin/python -m pytest -q tests/test_agent_injection.py
+```
+
+The permission suite covers RLS isolation, hidden restricted channels, private
+conversations, share/unshare cleanup, cross-workspace writes and key ownership.
+It must stay green on every pull request.
+
+## Project structure
 
 ```text
 backend/
-├── README.md
-└── ...        # application source
+├── alembic/                 # migrations (core tenancy, memory, repository index)
+├── app/
+│   ├── api/                 # FastAPI routes, WebSocket, dependencies
+│   ├── core/                # config, DB/RLS helpers, Redis, logging, metrics
+│   ├── models/              # SQLAlchemy models
+│   ├── schemas/             # Pydantic request/response schemas
+│   ├── services/            # auth, memory, agent, providers, GitHub, sharing
+│   └── workers/             # RQ queue helpers, worker runner, sync wrappers
+├── tests/                   # pytest suite including permission/leak tests
+├── Dockerfile
+├── pyproject.toml
+└── README.md
 ```
 
-## Contributing
+## Deployment and operations
 
-1. Create a feature branch.
-2. Make your changes.
-3. Open a pull request against `main`.
+See [`../docs/runbooks/deploy.md`](../docs/runbooks/deploy.md) and
+[`../docs/runbooks/backup-restore.md`](../docs/runbooks/backup-restore.md).
+Production runs migrations as a separate release step before rolling `api` and
+`worker`; the beta gate requires a green permission/leak suite and completed
+restore drill.

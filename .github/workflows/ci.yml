@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: recolly
+          POSTGRES_PASSWORD: recolly
+          POSTGRES_DB: recolly
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U recolly -d recolly"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://recolly:recolly@localhost:5432/recolly
+      APP_DATABASE_URL: postgresql+asyncpg://recolly_app:recolly_app@localhost:5432/recolly
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: test-secret
+      KEK_MASTER_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          pip install -e ".[dev]"
+      - name: Initialise database roles and extension
+        run: |
+          PGPASSWORD=recolly psql -h localhost -U recolly -d recolly -f docker/postgres/init.sql
+      - name: Run migrations
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Lint
+        working-directory: backend
+        run: ruff check app tests
+      - name: Unit and integration tests
+        working-directory: backend
+        run: pytest -q
+
+  permissions:
+    # Release blocker: zero cross-workspace leaks. Never mark this job optional.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: recolly
+          POSTGRES_PASSWORD: recolly
+          POSTGRES_DB: recolly
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U recolly -d recolly"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://recolly:recolly@localhost:5432/recolly
+      APP_DATABASE_URL: postgresql+asyncpg://recolly_app:recolly_app@localhost:5432/recolly
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: test-secret
+      KEK_MASTER_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          pip install -e ".[dev]"
+      - name: Initialise database roles and extension
+        run: |
+          PGPASSWORD=recolly psql -h localhost -U recolly -d recolly -f docker/postgres/init.sql
+      - name: Run migrations
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Permission and leak suite
+        working-directory: backend
+        run: pytest -q -m permissions
+
+  # Frontend lint/e2e is intentionally absent until the deferred frontend work
+  # lands. Add the frontend job to the required checks before enabling it.
+
+  build:
+    needs: [backend, permissions]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image
+        run: docker build -t recolly-backend:ci backend

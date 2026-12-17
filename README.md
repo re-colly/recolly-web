@@ -1,21 +1,89 @@
 # Recolly
 
-A Discord-style workspace where a dev team chats with a shared AI agent, connects
-GitHub repositories for read-only review, and builds a searchable team memory of
-decisions, bugs and reasoning.
+Recolly is a team AI workspace: a Discord-style chat where a dev team talks to a
+shared AI agent, keeps private chats, and connects GitHub repositories for
+read-only indexing and PR review. The agent answers with permission-checked team
+memory and validated citations.
 
 ## Repository
 
-- [`backend/`](backend/) — FastAPI API, WebSocket service and workers
+- [`backend/`](backend/) — FastAPI API, WebSocket service, RQ worker and tests
 - [`docs/specs/`](docs/specs/) — product requirements and technical design
-- [`docs/superpowers/plans/`](docs/superpowers/plans/) — implementation plans
+- [`docs/superpowers/plans/`](docs/superpowers/plans/) — implementation plan
+- [`docs/runbooks/`](docs/runbooks/) — deploy and backup/restore runbooks
+- [`scripts/smoke_test.py`](scripts/smoke_test.py) — post-deploy health check
 
-## Plan
+The current build is backend-only; the frontend tasks in the plan are deferred.
 
-The MVP build plan is at
-[`docs/superpowers/plans/2026-12-10-team-ai-workspace-mvp.md`](docs/superpowers/plans/2026-12-10-team-ai-workspace-mvp.md).
-The current build is backend-only; frontend tasks are deferred.
+## Quick start
 
-## Status
+Prerequisites: Docker with Compose, Python 3.12, and `make`.
 
-Backend implementation in progress. Start with `make dev` and `make test`.
+```bash
+cp .env.example .env
+make up                 # PostgreSQL 16 + pgvector on :5433, Redis on :6380
+make install            # creates backend/.venv and installs the package + dev tools
+make migrate            # runs Alembic migrations as the schema owner
+make dev                # FastAPI on http://localhost:8000
+```
+
+Verify the API:
+
+```bash
+curl http://localhost:8000/health
+python3 scripts/smoke_test.py --base-url http://localhost:8000
+```
+
+For production/staging configuration, use `.env.production.example` and the
+[deploy runbook](docs/runbooks/deploy.md). Managed PostgreSQL must support the
+`vector` extension.
+
+## What is implemented
+
+- Email/password auth with 15-minute JWT access tokens, rotating 30-day
+  `HttpOnly` refresh cookies and rate limiting, plus GitHub OAuth sign-in.
+- Workspaces, memberships, invites, role management and last-owner protection.
+- Public and restricted channels, channel membership, archive and messaging with
+  idempotency, cursor history and author-only edit/delete.
+- WebSocket delivery with first-frame JWT auth and Redis fan-out, excluding
+  channels the user cannot see.
+- Per-user provider key vault (AES-GCM), key validation, masking and Gemini/Groq
+  streaming adapters with retries and fallback.
+- Permissioned memory: chunked and embedded channel messages, shares and GitHub
+  documents using `gemini-embedding-001` (768 dimensions), with hybrid vector +
+  keyword RRF retrieval and model pinning.
+- Agent streaming pipeline with asker-key-first selection, untrusted-source
+  prompt wrapping, citation validation, usage records and error events.
+- Private conversations that stay unindexed until shared; sharing copies
+  redacted messages into a target channel/workspace and unsharing removes the
+  copies and share-sourced memory.
+- Read-only GitHub App integration: signed webhooks, install/repository linking,
+  exclusions/redaction/indexing and PR review summaries.
+- PostgreSQL RLS with `FORCE ROW LEVEL SECURITY` and a non-owner application
+  role. The permission/leak suite is a release blocker.
+- Structured logs with request/user/workspace correlation IDs and a secret
+  scrubber; Prometheus-style `/metrics` for HTTP request counts/latency, agent
+  latency, provider errors, rate limits, queue depth and retrieval hit rate.
+
+## Verification
+
+```bash
+make lint                 # ruff
+make test                 # full backend test suite
+make test-permissions     # permission/leak suite (release blocker)
+make test-injection       # prompt-injection red-team tests
+make verify               # lint + all test gates
+make smoke                # against a running API (BASE_URL via smoke args if needed)
+```
+
+The frontend e2e gate is intentionally not present while the frontend is
+deferred; add it to `make verify` and CI before enabling the frontend release.
+
+## Deployment
+
+CI is defined in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and runs
+the backend tests, the permission/leak suite and a backend image build. Follow
+[`docs/runbooks/deploy.md`](docs/runbooks/deploy.md) for a release (migrations
+run as a separate step before API/worker rollout) and
+[`docs/runbooks/backup-restore.md`](docs/runbooks/backup-restore.md) for the
+required restore drill before closed beta.

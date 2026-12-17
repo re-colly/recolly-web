@@ -3,6 +3,7 @@ from typing import Any
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
+from app.core.metrics import increment
 
 settings = get_settings()
 _redis: Redis | None = None
@@ -29,7 +30,10 @@ async def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> bool:
         count = await redis.incr(key)
         if count == 1:
             await redis.expire(key, window_seconds)
-        return count <= limit
+        if count > limit:
+            increment("rate_limit_hits_total")
+            return False
+        return True
     except Exception:
         return True
 

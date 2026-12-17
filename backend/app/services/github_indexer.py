@@ -1,0 +1,495 @@
+from __future__ import annotations
+
+import base64
+import fnmatch
+import hashlib
+import logging
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+from uuid import UUID
+
+import httpx
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.db import SessionLocal, set_request_context
+from app.models.memory import MemoryItem
+from app.models.repository import (
+    GitHubInstallation,
+    RepoDocument,
+    Repository,
+    RepositoryWorkspace,
+)
+from app.models.workspace import Workspace
+from app.services.chunking import MemoryChunk, chunk_symbols
+from app.services.github_app import installation_token
+from app.services.memory import index_memory
+from app.services.providers.base import NoProviderKeyError, ProviderError
+from app.services.redaction import redact_secrets
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_IGNORES = [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+    "id_ed25519*",
+    "*.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "uv.lock",
+    "poetry.lock",
+    "Cargo.lock",
+    "go.sum",
+    "node_modules/",
+    "dist/",
+    "build/",
+    ".next/",
+    ".git/",
+    "__pycache__/",
+    ".venv/",
+    "venv/",
+    "coverage/",
+    "*.min.js",
+    "*.map",
+]
+BINARY_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+    ".pdf",
+    ".zip",
+    ".gz",
+    ".tar",
+    ".whl",
+    ".so",
+    ".dll",
+    ".dylib",
+    ".exe",
+    ".bin",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".mp3",
+    ".mp4",
+    ".mov",
+    ".avi",
+    ".sqlite",
+    ".db",
+}
+MAX_FILE_BYTES = 1_000_000
+
+
+@dataclass
+class RepoEntry:
+    path: str
+    sha: str
+    size: int = 0
+    type: str = "blob"
+
+
+class GitHubClient:
+    def __init__(self, installation_id: int) -> None:
+        self.installation_id = installation_id
+        self._token: str | None = None
+
+    async def token(self) -> str:
+        if self._token is None:
+            self._token = await installation_token(self.installation_id)
+        return self._token
+
+    async def get(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        accept: str = "application/vnd.github+json",
+    ) -> httpx.Response:
+        settings = get_settings()
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(
+                f"{settings.github_api_base_url}{path}",
+                params=params,
+                headers={
+                    "Authorization": f"Bearer {await self.token()}",
+                    "Accept": accept,
+                    "X-GitHub-Api-Version": "2022-11-28",
+                },
+            )
+        response.raise_for_status()
+        return response
+
+    async def get_pull(self, full_name: str, number: int) -> dict[str, Any]:
+        response = await self.get(f"/repos/{full_name}/pulls/{number}")
+        return dict(response.json())
+
+    async def get_pull_files(self, full_name: str, number: int) -> list[dict[str, Any]]:
+        response = await self.get(f"/repos/{full_name}/pulls/{number}/files", {"per_page": "100"})
+        return list(response.json())
+
+    async def get_diff(self, full_name: str, number: int) -> str:
+        response = await self.get(
+            f"/repos/{full_name}/pulls/{number}",
+            accept="application/vnd.github.v3.diff",
+        )
+        return response.text
+
+    async def get_branch_sha(self, full_name: str, branch: str) -> str:
+        response = await self.get(f"/repos/{full_name}/branches/{quote(branch, safe='')}")
+        return str(response.json()["commit"]["sha"])
+
+    async def get_tree(self, full_name: str, ref: str) -> list[RepoEntry]:
+        response = await self.get(f"/repos/{full_name}/git/trees/{ref}", {"recursive": "1"})
+        return [
+            RepoEntry(
+                path=item["path"],
+                sha=item.get("sha", ""),
+                size=int(item.get("size") or 0),
+                type=item.get("type", "blob"),
+            )
+            for item in response.json().get("tree", [])
+        ]
+
+    async def get_text(self, full_name: str, path: str, ref: str) -> str | None:
+        response = await self.get(
+            f"/repos/{full_name}/contents/{quote(path, safe='/')}", {"ref": ref}
+        )
+        payload = response.json()
+        if payload.get("encoding") != "base64" or "content" not in payload:
+            return None
+        return base64.b64decode(payload["content"]).decode("utf-8", errors="replace")
+
+    async def list_issues(self, full_name: str) -> list[dict[str, Any]]:
+        response = await self.get(f"/repos/{full_name}/issues", {"state": "all", "per_page": "100"})
+        return [item for item in response.json() if "pull_request" not in item]
+
+    async def list_pulls(self, full_name: str) -> list[dict[str, Any]]:
+        response = await self.get(f"/repos/{full_name}/pulls", {"state": "all", "per_page": "100"})
+        return list(response.json())
+
+    async def list_commits(self, full_name: str, ref: str) -> list[dict[str, Any]]:
+        response = await self.get(f"/repos/{full_name}/commits", {"sha": ref, "per_page": "50"})
+        return list(response.json())
+
+
+def parse_gitignore(text: str) -> list[str]:
+    patterns: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("!"):
+            continue
+        patterns.append(line.lstrip("/"))
+    return patterns
+
+
+def _matches(path: str, pattern: str) -> bool:
+    basename = path.rsplit("/", 1)[-1]
+    if pattern.endswith("/"):
+        prefix = pattern.rstrip("/")
+        return path == prefix or path.startswith(prefix + "/")
+    return fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(basename, pattern)
+
+
+def should_index(
+    path: str,
+    *,
+    size: int = 0,
+    ignore_patterns: list[str] | None = None,
+) -> bool:
+    if size > MAX_FILE_BYTES:
+        return False
+    suffix = "." + path.rsplit(".", 1)[-1].lower() if "." in path.rsplit("/", 1)[-1] else ""
+    if suffix in BINARY_EXTENSIONS:
+        return False
+    for pattern in [*DEFAULT_IGNORES, *(ignore_patterns or [])]:
+        if _matches(path, pattern):
+            return False
+    return True
+
+
+def _doc_hash(content: str) -> str:
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+async def _upsert_document(
+    session: AsyncSession,
+    *,
+    repository: Repository,
+    kind: str,
+    path: str,
+    sha: str,
+    content: str,
+    metadata: dict[str, Any] | None = None,
+) -> tuple[RepoDocument, bool]:
+    existing = await session.scalar(
+        select(RepoDocument).where(
+            RepoDocument.repository_id == repository.id,
+            RepoDocument.kind == kind,
+            RepoDocument.path == path,
+        )
+    )
+    content_hash = _doc_hash(content)
+    if existing is not None:
+        if existing.content_hash == content_hash:
+            return existing, False
+        await session.execute(
+            delete(MemoryItem).where(
+                MemoryItem.source_type == "repo", MemoryItem.source_id == existing.id
+            )
+        )
+        existing.sha = sha
+        existing.content_hash = content_hash
+        existing.content = content
+        existing.metadata_json = metadata or {}
+        await session.flush()
+        return existing, True
+    document = RepoDocument(
+        workspace_id=repository.workspace_id,
+        repository_id=repository.id,
+        kind=kind,
+        path=path,
+        sha=sha,
+        content_hash=content_hash,
+        content=content,
+        metadata_json=metadata or {},
+    )
+    session.add(document)
+    await session.flush()
+    return document, True
+
+
+async def index_repository(repository_id: UUID) -> None:
+    async with SessionLocal() as session:
+        mapping = await session.scalar(
+            select(RepositoryWorkspace).where(RepositoryWorkspace.repository_id == repository_id)
+        )
+        if mapping is None:
+            logger.warning("repository %s has no workspace mapping", repository_id)
+            return
+        workspace_id = mapping.workspace_id
+        await set_request_context(session, workspace_id=workspace_id)
+        repository = await session.get(Repository, repository_id)
+        if repository is None:
+            return
+        workspace = await session.get(Workspace, workspace_id)
+        owner_id = repository.created_by or (workspace.owner_id if workspace else None)
+        if owner_id is None:
+            logger.warning("repository %s has no owner for indexing", repository_id)
+            return
+        await set_request_context(session, user_id=owner_id, workspace_id=workspace_id)
+
+        client = GitHubClient(repository.installation_id)
+        seen: set[tuple[str, str]] = set()
+        try:
+            ref_sha = await client.get_branch_sha(repository.full_name, repository.default_branch)
+            tree = await client.get_tree(repository.full_name, ref_sha)
+            ignore_patterns = list(repository.ignore_patterns or [])
+            gitignore = next((entry for entry in tree if entry.path == ".gitignore"), None)
+            if gitignore is not None:
+                text = await client.get_text(repository.full_name, ".gitignore", ref_sha)
+                if text:
+                    ignore_patterns.extend(parse_gitignore(text))
+
+            for entry in tree:
+                if entry.type != "blob" or not should_index(
+                    entry.path, size=entry.size, ignore_patterns=ignore_patterns
+                ):
+                    continue
+                text = await client.get_text(repository.full_name, entry.path, ref_sha)
+                if text is None or "\x00" in text:
+                    continue
+                redacted = redact_secrets(text).text
+                document, changed = await _upsert_document(
+                    session,
+                    repository=repository,
+                    kind="file",
+                    path=entry.path,
+                    sha=entry.sha,
+                    content=redacted,
+                    metadata={"size": entry.size},
+                )
+                seen.add(("file", entry.path))
+                if not changed:
+                    continue
+                chunks = chunk_symbols(redacted, path=entry.path)
+                await _index_chunks(session, repository, document, chunks, owner_id)
+
+            for issue in await client.list_issues(repository.full_name):
+                path = f"issues/{issue['number']}"
+                raw_content = f"# {issue.get('title', '')}\n\n{issue.get('body') or ''}".strip()
+                content = redact_secrets(raw_content).text
+                document, changed = await _upsert_document(
+                    session,
+                    repository=repository,
+                    kind="issue",
+                    path=path,
+                    sha=_doc_hash(content),
+                    content=content,
+                    metadata={"number": issue["number"], "state": issue.get("state")},
+                )
+                seen.add(("issue", path))
+                if changed:
+                    await _index_chunks(
+                        session,
+                        repository,
+                        document,
+                        [MemoryChunk(content=content, repo_ref={"path": path})],
+                        owner_id,
+                    )
+
+            for pull in await client.list_pulls(repository.full_name):
+                path = f"pulls/{pull['number']}"
+                raw_content = f"# {pull.get('title', '')}\n\n{pull.get('body') or ''}".strip()
+                content = redact_secrets(raw_content).text
+                document, changed = await _upsert_document(
+                    session,
+                    repository=repository,
+                    kind="pull",
+                    path=path,
+                    sha=_doc_hash(content),
+                    content=content,
+                    metadata={"number": pull["number"], "state": pull.get("state")},
+                )
+                seen.add(("pull", path))
+                if changed:
+                    await _index_chunks(
+                        session,
+                        repository,
+                        document,
+                        [MemoryChunk(content=content, repo_ref={"path": path})],
+                        owner_id,
+                    )
+
+            commits = await client.list_commits(repository.full_name, ref_sha)
+            for commit in commits:
+                sha = commit.get("sha", "")
+                path = f"commits/{sha[:12]}"
+                content = redact_secrets(commit.get("commit", {}).get("message", "")).text
+                document, changed = await _upsert_document(
+                    session,
+                    repository=repository,
+                    kind="commit",
+                    path=path,
+                    sha=sha,
+                    content=content,
+                    metadata={"sha": sha},
+                )
+                seen.add(("commit", path))
+                if changed:
+                    await _index_chunks(
+                        session,
+                        repository,
+                        document,
+                        [MemoryChunk(content=content, repo_ref={"path": path})],
+                        owner_id,
+                    )
+
+            existing = (
+                (
+                    await session.execute(
+                        select(RepoDocument).where(RepoDocument.repository_id == repository.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for document in existing:
+                if (document.kind, document.path) in seen:
+                    continue
+                await session.execute(
+                    delete(MemoryItem).where(
+                        MemoryItem.source_type == "repo",
+                        MemoryItem.source_id == document.id,
+                    )
+                )
+                await session.delete(document)
+
+            repository.last_indexed_sha = (
+                commits[0].get("sha") if commits else repository.last_indexed_sha
+            )
+            repository.status = "indexed"
+            await session.commit()
+        except Exception:
+            logger.exception("repository indexing failed")
+            await session.rollback()
+            await set_request_context(session, workspace_id=workspace_id)
+            repository = await session.get(Repository, repository_id)
+            if repository is not None:
+                repository.status = "failed"
+                await session.commit()
+
+
+async def _index_chunks(
+    session: AsyncSession,
+    repository: Repository,
+    document: RepoDocument,
+    chunks: list[MemoryChunk],
+    owner_id: UUID,
+) -> None:
+    if not chunks:
+        return
+    prepared = [
+        MemoryChunk(
+            content=chunk.content,
+            repo_ref={**(chunk.repo_ref or {}), "repository_id": str(repository.id)},
+        )
+        for chunk in chunks
+    ]
+    try:
+        await index_memory(
+            session,
+            prepared,
+            workspace_id=repository.workspace_id,
+            scope_type="workspace",
+            scope_id=repository.workspace_id,
+            source_type="repo",
+            source_id=document.id,
+            author_id=owner_id,
+        )
+    except (NoProviderKeyError, ProviderError):
+        logger.warning("repo memory indexing skipped; no usable embedding key")
+
+
+async def handle_webhook(event: str, payload: dict[str, Any]) -> None:
+    installation = payload.get("installation") or {}
+    installation_id = installation.get("id")
+    if installation_id is None:
+        return
+    async with SessionLocal() as session:
+        link = await session.scalar(
+            select(GitHubInstallation).where(
+                GitHubInstallation.installation_id == int(installation_id)
+            )
+        )
+        if link is None:
+            return
+        await set_request_context(session, workspace_id=link.workspace_id)
+        repository_data = payload.get("repository") or {}
+        if not repository_data and event == "pull_request":
+            repository_data = (payload.get("pull_request") or {}).get("base", {}).get("repo", {})
+        github_repo_id = repository_data.get("id")
+        if github_repo_id is None:
+            return
+        repository = await session.scalar(
+            select(Repository).where(
+                Repository.workspace_id == link.workspace_id,
+                Repository.github_repo_id == int(github_repo_id),
+            )
+        )
+        if repository is None:
+            return
+        if event == "push":
+            repository.status = "indexing"
+        await session.commit()
+        from app.workers.indexer import enqueue_index
+
+        await enqueue_index(repository.id)
