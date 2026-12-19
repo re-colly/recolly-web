@@ -16,8 +16,10 @@ from app.models.membership import Membership
 from app.models.message import PrivateConversation
 from app.models.user import User
 from app.services.channels import ChannelError, assert_channel_access, visible_channel_ids
-from app.services.events import channel_key, private_key
+from app.services.events import channel_key, private_key, publish_event
+from app.services.messages import MessageError
 from app.services.private_chat import PrivateChatError, get_conversation
+from app.services.reads import mark_channel_read
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -133,6 +135,79 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     continue
                 if frame.get("type") == "ping":
                     await websocket.send_json({"type": "pong"})
+                elif frame.get("type") == "typing":
+                    scope_type = frame.get("scope_type")
+                    scope_id_raw = frame.get("scope_id")
+                    if frame.get("channel_id"):
+                        scope_type = "channel"
+                        scope_id_raw = frame.get("channel_id")
+                    elif frame.get("conversation_id"):
+                        scope_type = "private"
+                        scope_id_raw = frame.get("conversation_id")
+                    try:
+                        scope_id = UUID(str(scope_id_raw))
+                    except (TypeError, ValueError):
+                        continue
+                    typing = bool(frame.get("typing", True))
+                    try:
+                        if scope_type == "channel":
+                            channel = await assert_channel_access(session, scope_id, user.id)
+                            key = channel_key(channel.workspace_id, channel.id)
+                            workspace_id = channel.workspace_id
+                        elif scope_type == "private":
+                            conversation = await get_conversation(
+                                session, conversation_id=scope_id, user_id=user.id
+                            )
+                            key = private_key(conversation.workspace_id, conversation.id)
+                            workspace_id = conversation.workspace_id
+                        else:
+                            continue
+                        event = {
+                            "type": "typing",
+                            "scope_type": scope_type,
+                            "scope_id": str(scope_id),
+                            "workspace_id": str(workspace_id),
+                            "user_id": str(user.id),
+                            "typing": typing,
+                        }
+                        if scope_type == "channel":
+                            event["channel_id"] = str(scope_id)
+                        await get_redis().publish(key, json.dumps(event))
+                    except (ChannelError, PrivateChatError, ValueError):
+                        continue
+                elif frame.get("type") == "read.ack":
+                    channel_id_raw = frame.get("channel_id") or frame.get("scope_id")
+                    message_id_raw = (
+                        frame.get("last_read_id")
+                        or frame.get("message_id")
+                        or frame.get("last_read_message_id")
+                    )
+                    try:
+                        channel_id = UUID(str(channel_id_raw))
+                        message_id = UUID(str(message_id_raw))
+                        read = await mark_channel_read(
+                            session,
+                            channel_id=channel_id,
+                            message_id=message_id,
+                            user_id=user.id,
+                        )
+                        read_workspace_id = read.workspace_id
+                        read_message_id = read.last_read_message_id
+                        await session.commit()
+                        await publish_event(
+                            read_workspace_id,
+                            "channel",
+                            channel_id,
+                            {
+                                "type": "read.ack",
+                                "channel_id": str(channel_id),
+                                "user_id": str(user.id),
+                                "last_read_message_id": str(read_message_id),
+                            },
+                        )
+                    except (ChannelError, MessageError, ValueError):
+                        await session.rollback()
+                        continue
                 elif frame.get("type") == "resubscribe":
                     await pubsub.unsubscribe()
                     channels, private_ids, keys = await _load_subscriptions(session, user)

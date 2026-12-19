@@ -16,6 +16,7 @@ from app.services.channels import visible_channel_ids
 from app.services.chunking import MemoryChunk
 from app.services.embeddings import embed_texts
 from app.services.providers.base import LLMProvider, NoProviderKeyError
+from app.services.traceability import extract_repo_ref
 
 
 @dataclass
@@ -59,6 +60,14 @@ async def index_memory(
     rows: list[MemoryItem] = []
     model = get_settings().gemini_embedding_model
     for chunk, vector in zip(chunks, embeddings, strict=True):
+        repo_ref = dict(chunk.repo_ref) if chunk.repo_ref else None
+        extracted = extract_repo_ref(chunk.content)
+        if extracted:
+            if repo_ref is None:
+                repo_ref = extracted
+            else:
+                for key, value in extracted.items():
+                    repo_ref.setdefault(key, value)
         row = MemoryItem(
             workspace_id=workspace_id,
             source_type=source_type,
@@ -68,7 +77,7 @@ async def index_memory(
             author_id=author_id,
             content=chunk.content,
             embedding=vector,
-            repo_ref=chunk.repo_ref,
+            repo_ref=repo_ref,
             embedding_model=model,
         )
         session.add(row)

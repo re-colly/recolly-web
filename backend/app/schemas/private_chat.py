@@ -39,8 +39,8 @@ class PrivateMessageOut(BaseModel):
 
 class ShareCreate(BaseModel):
     message_ids: list[UUID] = Field(min_length=1, max_length=100)
-    target_scope_type: Literal["channel", "workspace"]
-    target_scope_id: UUID
+    target_scope_type: Literal["channel", "workspace"] | None = None
+    target_scope_id: UUID | None = None
 
 
 class ShareOut(BaseModel):

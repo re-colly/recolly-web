@@ -25,6 +25,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 TABLES = [
     "memory_items",
+    "decisions",
+    "channel_reads",
+    "message_reactions",
     "repo_documents",
     "repositories",
     "repository_workspaces",

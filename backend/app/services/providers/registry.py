@@ -18,6 +18,7 @@ from app.services.providers.base import (
 )
 from app.services.providers.gemini import GeminiProvider
 from app.services.providers.groq import GroqProvider
+from app.services.rate_limit import allow_request
 
 
 class ProviderRegistry:
@@ -42,6 +43,13 @@ async def generate_with_fallback(
 
     last_error: Exception | None = None
     for key in keys:
+        key_id = getattr(key, "id", None)
+        if key_id is not None and not await allow_request(key_id):
+            last_error = ProviderError(
+                "rate_limited", f"{key.provider} rate limit reached; try again shortly"
+            )
+            increment("provider_errors_total", kind="rate_limited", provider=key.provider)
+            continue
         provider = ProviderRegistry.for_key(key)
         for attempt in range(3):
             started = False

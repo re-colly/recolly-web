@@ -8,10 +8,13 @@ from uuid import UUID
 from sqlalchemy import select
 
 from app.core.db import SessionLocal, set_request_context
+from app.models.membership import Membership
 from app.models.memory import MemoryItem
+from app.models.message import Message
 from app.models.repository import Repository, RepositoryWorkspace
 from app.services.agent import _load_keys
 from app.services.channels import assert_channel_access
+from app.services.citations import Citation, validate_citations
 from app.services.github_indexer import GitHubClient
 from app.services.memory import MemoryHit
 from app.services.prompt import SYSTEM_PROMPT, escape_untrusted
@@ -98,6 +101,64 @@ def _prompt(
     ]
 
 
+def finalize_review(text: str, hits: list[MemoryHit]) -> tuple[str, list[Citation]]:
+    allowed = {f"S{index}" for index in range(1, len(hits) + 1)}
+    cleaned, citations = validate_citations(text or "", allowed)
+    by_id = {f"S{index}": hit for index, hit in enumerate(hits, start=1)}
+    for citation in citations:
+        hit = by_id.get(citation.id)
+        if hit is None:
+            continue
+        citation.source_type = hit.source_type
+        citation.source_id = str(hit.source_id)
+        citation.label = hit.repo_ref.get("path") if hit.repo_ref else hit.source_type
+    return cleaned, citations
+
+
+async def prepare_review_message(
+    session,
+    *,
+    repository_id: UUID,
+    pr_number: int,
+    asker_id: UUID,
+    channel_id: UUID,
+) -> Message:
+    """Validate access and create a placeholder agent message without decrypting keys."""
+    mapping = await session.scalar(
+        select(RepositoryWorkspace).where(RepositoryWorkspace.repository_id == repository_id)
+    )
+    if mapping is None:
+        raise LookupError("repository not found")
+    await set_request_context(session, user_id=asker_id, workspace_id=mapping.workspace_id)
+    membership = await session.scalar(
+        select(Membership.id).where(
+            Membership.workspace_id == mapping.workspace_id,
+            Membership.user_id == asker_id,
+        )
+    )
+    if membership is None:
+        raise LookupError("repository not found")
+    repository = await session.get(Repository, repository_id)
+    if repository is None:
+        raise LookupError("repository not found")
+    channel = await assert_channel_access(session, channel_id, asker_id)
+    if channel.workspace_id != repository.workspace_id:
+        raise LookupError("channel belongs to another workspace")
+    message = Message(
+        workspace_id=repository.workspace_id,
+        channel_id=channel_id,
+        author_id=asker_id,
+        author_type="agent",
+        client_id=None,
+        body="",
+        citations=[],
+        status="streaming",
+    )
+    session.add(message)
+    await session.flush()
+    return message
+
+
 async def review_pr(
     repository_id: UUID,
     pr_number: int,
@@ -166,5 +227,7 @@ async def review_pr(
             hits=hits,
             diff=diff,
         )
+        if sink is not None:
+            sink["prompt_chars"] = sum(len(message.content) for message in prompt)
         async for delta in generate_with_fallback(prompt, keys, stream=True):
             yield delta

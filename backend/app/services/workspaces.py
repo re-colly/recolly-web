@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -13,6 +14,18 @@ from app.models.invite import Invite
 from app.models.membership import Membership
 from app.models.user import User
 from app.models.workspace import Workspace
+
+DEFAULT_WORKSPACE_SETTINGS: dict[str, Any] = {
+    "allowed_providers": ["gemini", "groq"],
+    "allow_free_tier_keys": True,
+    "default_share_scope": "channel",
+}
+
+
+def workspace_settings(workspace: Workspace) -> dict[str, Any]:
+    merged = dict(DEFAULT_WORKSPACE_SETTINGS)
+    merged.update(workspace.settings or {})
+    return merged
 
 
 class InviteError(Exception):
@@ -129,6 +142,52 @@ async def update_member_role(
     target.role = role
     await session.flush()
     return target
+
+
+async def update_workspace(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    actor_id: UUID,
+    name: str | None = None,
+    settings: dict[str, Any] | None = None,
+) -> Workspace:
+    await set_request_context(session, user_id=actor_id, workspace_id=workspace_id)
+    workspace = await session.get(Workspace, workspace_id)
+    if workspace is None:
+        raise InviteError(404, "not found")
+    if name is not None:
+        workspace.name = name
+    if settings is not None:
+        merged = workspace_settings(workspace)
+        merged.update({key: value for key, value in settings.items() if value is not None})
+        workspace.settings = merged
+    await session.flush()
+    return workspace
+
+
+async def list_members(
+    session: AsyncSession, *, workspace_id: UUID, user_id: UUID
+) -> list[tuple[Membership, str]]:
+    await set_request_context(session, user_id=user_id, workspace_id=workspace_id)
+    rows = await session.execute(
+        select(Membership, User.email)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.workspace_id == workspace_id)
+        .order_by(Membership.created_at, Membership.id)
+    )
+    return [(membership, email) for membership, email in rows.all()]
+
+
+async def delete_workspace(session: AsyncSession, *, workspace_id: UUID, user_id: UUID) -> None:
+    await set_request_context(session, user_id=user_id, workspace_id=workspace_id)
+    workspace = await session.get(Workspace, workspace_id)
+    if workspace is None:
+        raise InviteError(404, "not found")
+    if workspace.owner_id != user_id:
+        raise InviteError(403, "only the owner can delete a workspace")
+    await session.delete(workspace)
+    await session.flush()
 
 
 async def remove_member(

@@ -37,6 +37,21 @@ class RepositoryOut(BaseModel):
 class GitHubCallbackOut(BaseModel):
     workspace_id: UUID
     installation_id: int
+    repository_ids: list[UUID] = Field(default_factory=list)
+
+
+class PullRequestOut(BaseModel):
+    number: int
+    title: str
+    body: str | None = None
+    state: str
+    draft: bool = False
+    author: str | None = None
+    html_url: str | None = None
+    head_ref: str | None = None
+    base_ref: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class ReviewRequest(BaseModel):

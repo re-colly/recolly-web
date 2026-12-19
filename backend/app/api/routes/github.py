@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from uuid import UUID
 
 import httpx
 import jwt
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,31 +16,41 @@ from app.core.db import get_session, set_request_context
 from app.models.membership import Membership
 from app.models.message import Message
 from app.models.repository import GitHubInstallation, Repository, RepositoryWorkspace
+from app.models.usage import UsageRecord
 from app.models.user import User
 from app.schemas.github import (
     GitHubCallbackOut,
     InstallUrlOut,
+    PullRequestOut,
     RepositoryCreate,
     RepositoryOut,
     ReviewRequest,
 )
 from app.schemas.message import MessageOut
 from app.services.channels import ChannelError
-from app.services.citations import validate_citations
 from app.services.events import publish_event
 from app.services.github_app import (
     GitHubVerificationError,
     create_install_state,
     decode_install_state,
+    github_app_configured,
     install_url,
+    list_installation_repositories,
     verify_installation,
     verify_repository_in_installation,
     verify_webhook,
 )
-from app.services.github_indexer import handle_webhook
-from app.services.pr_review import review_pr
+from app.services.github_indexer import GitHubClient, handle_webhook
+from app.services.pr_review import (
+    finalize_review,
+    prepare_review_message,
+    review_pr,
+)
 from app.services.providers.base import NoProviderKeyError, ProviderError
 from app.workers.indexer import enqueue_index
+from app.workers.queue import enqueue_pr_review
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["github"])
 
@@ -76,6 +87,7 @@ async def callback(
     )
     if membership is None or membership.role not in {"owner", "admin"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    await set_request_context(session, user_id=user.id, workspace_id=workspace_id)
 
     try:
         await verify_installation(installation_id)
@@ -96,8 +108,54 @@ async def callback(
             )
     else:
         session.add(GitHubInstallation(workspace_id=workspace_id, installation_id=installation_id))
+
+    repository_ids: list[UUID] = []
+    if github_app_configured():
+        try:
+            selected = await list_installation_repositories(installation_id)
+        except (httpx.HTTPError, RuntimeError):
+            logger.warning(
+                "could not list selected repositories for installation %s",
+                installation_id,
+                exc_info=True,
+            )
+            selected = []
+        for item in selected:
+            github_repo_id = item.get("id")
+            full_name = item.get("full_name")
+            if github_repo_id is None or not full_name:
+                continue
+            duplicate = await session.scalar(
+                select(Repository).where(
+                    Repository.workspace_id == workspace_id,
+                    Repository.github_repo_id == int(github_repo_id),
+                )
+            )
+            if duplicate is not None:
+                continue
+            repository = Repository(
+                workspace_id=workspace_id,
+                github_repo_id=int(github_repo_id),
+                installation_id=installation_id,
+                full_name=str(full_name),
+                default_branch=str(item.get("default_branch") or "main"),
+                status="indexing",
+                ignore_patterns=[],
+                created_by=user.id,
+            )
+            session.add(repository)
+            await session.flush()
+            session.add(RepositoryWorkspace(repository_id=repository.id, workspace_id=workspace_id))
+            repository_ids.append(repository.id)
+
     await session.commit()
-    return GitHubCallbackOut(workspace_id=workspace_id, installation_id=installation_id)
+    for repository_id in repository_ids:
+        await enqueue_index(repository_id)
+    return GitHubCallbackOut(
+        workspace_id=workspace_id,
+        installation_id=installation_id,
+        repository_ids=repository_ids,
+    )
 
 
 @router.get("/workspaces/{workspace_id}/repositories", response_model=list[RepositoryOut])
@@ -111,6 +169,114 @@ async def list_repositories(
         .order_by(Repository.created_at)
     )
     return [RepositoryOut.model_validate(row) for row in rows.scalars().all()]
+
+
+async def _repository_for_user(
+    session: AsyncSession,
+    *,
+    repository_id: UUID,
+    user_id: UUID,
+    expected_workspace_id: UUID | None = None,
+) -> Repository:
+    mapping = await session.scalar(
+        select(RepositoryWorkspace).where(RepositoryWorkspace.repository_id == repository_id)
+    )
+    if mapping is None or (
+        expected_workspace_id is not None and mapping.workspace_id != expected_workspace_id
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="repository not found")
+    await set_request_context(session, user_id=user_id, workspace_id=mapping.workspace_id)
+    membership = await session.scalar(
+        select(Membership.id).where(
+            Membership.workspace_id == mapping.workspace_id,
+            Membership.user_id == user_id,
+        )
+    )
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="repository not found")
+    repository = await session.get(Repository, repository_id)
+    if repository is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="repository not found")
+    return repository
+
+
+def _pull_out(payload: dict) -> PullRequestOut:
+    user = payload.get("user") or {}
+    head = payload.get("head") or {}
+    base = payload.get("base") or {}
+    return PullRequestOut(
+        number=int(payload["number"]),
+        title=str(payload.get("title") or ""),
+        body=payload.get("body"),
+        state=str(payload.get("state") or "open"),
+        draft=bool(payload.get("draft", False)),
+        author=user.get("login") if isinstance(user, dict) else None,
+        html_url=payload.get("html_url"),
+        head_ref=head.get("ref") if isinstance(head, dict) else None,
+        base_ref=base.get("ref") if isinstance(base, dict) else None,
+        created_at=payload.get("created_at"),
+        updated_at=payload.get("updated_at"),
+    )
+
+
+async def _list_pulls(
+    *,
+    repository_id: UUID,
+    state: str,
+    user: User,
+    session: AsyncSession,
+    expected_workspace_id: UUID | None = None,
+) -> list[PullRequestOut]:
+    repository = await _repository_for_user(
+        session,
+        repository_id=repository_id,
+        user_id=user.id,
+        expected_workspace_id=expected_workspace_id,
+    )
+    try:
+        pulls = await GitHubClient(repository.installation_id).list_pulls(
+            repository.full_name, state=state
+        )
+    except httpx.HTTPError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail="GitHub request failed"
+        ) from None
+    return [_pull_out(payload) for payload in pulls if payload.get("number") is not None]
+
+
+@router.get("/repositories/{repository_id}/pulls", response_model=list[PullRequestOut])
+async def list_pulls(
+    repository_id: UUID,
+    state: str = Query(default="open", pattern="^(open|closed|all)$"),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[PullRequestOut]:
+    return await _list_pulls(
+        repository_id=repository_id,
+        state=state,
+        user=user,
+        session=session,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/repositories/{repository_id}/pulls",
+    response_model=list[PullRequestOut],
+)
+async def list_workspace_pulls(
+    workspace_id: UUID,
+    repository_id: UUID,
+    state: str = Query(default="open", pattern="^(open|closed|all)$"),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[PullRequestOut]:
+    return await _list_pulls(
+        repository_id=repository_id,
+        state=state,
+        user=user,
+        session=session,
+        expected_workspace_id=workspace_id,
+    )
 
 
 @router.post(
@@ -204,8 +370,42 @@ async def review_pull_request(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> MessageOut:
+    if not get_settings().run_jobs_inline:
+        try:
+            message = await prepare_review_message(
+                session,
+                repository_id=repository_id,
+                pr_number=number,
+                asker_id=user.id,
+                channel_id=payload.channel_id,
+            )
+        except ChannelError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from None
+        await session.commit()
+        workspace_id = message.workspace_id
+        await publish_event(
+            workspace_id,
+            "channel",
+            payload.channel_id,
+            {
+                "type": "message.created",
+                "message": MessageOut.model_validate(message).model_dump(mode="json"),
+            },
+        )
+        await enqueue_pr_review(
+            repository_id=repository_id,
+            pr_number=number,
+            asker_id=user.id,
+            channel_id=payload.channel_id,
+            message_id=message.id,
+        )
+        return MessageOut.model_validate(message)
+
     sink: dict = {}
     parts: list[str] = []
+    provider_name = "gemini"
     try:
         async for delta in review_pr(
             repository_id,
@@ -215,6 +415,7 @@ async def review_pull_request(
             sink=sink,
         ):
             parts.append(delta.text)
+            provider_name = delta.provider
     except NoProviderKeyError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
@@ -237,17 +438,7 @@ async def review_pull_request(
     if workspace_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="repository not found")
 
-    allowed = {f"S{index}" for index in range(1, len(hits) + 1)}
-    cleaned, citations = validate_citations("".join(parts), allowed)
-    by_id = {f"S{index}": hit for index, hit in enumerate(hits, start=1)}
-    for citation in citations:
-        hit = by_id.get(citation.id)
-        if hit is None:
-            continue
-        citation.source_type = hit.source_type
-        citation.source_id = str(hit.source_id)
-        citation.label = hit.repo_ref.get("path") if hit.repo_ref else hit.source_type
-
+    cleaned, citations = finalize_review("".join(parts), hits)
     await set_request_context(session, user_id=user.id, workspace_id=workspace_id)
     message = Message(
         workspace_id=workspace_id,
@@ -260,6 +451,16 @@ async def review_pull_request(
         status="complete",
     )
     session.add(message)
+    session.add(
+        UsageRecord(
+            workspace_id=workspace_id,
+            user_id=user.id,
+            provider=provider_name,
+            request_type="pr_review",
+            input_tokens=sink.get("prompt_chars", 0) // 4,
+            output_tokens=len(cleaned) // 4,
+        )
+    )
     await session.commit()
     await publish_event(
         workspace_id,

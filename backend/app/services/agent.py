@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import SessionLocal, set_request_context
@@ -15,12 +15,14 @@ from app.models.membership import Membership
 from app.models.message import Message, PrivateConversation, PrivateMessage
 from app.models.provider_key import ProviderKey
 from app.models.usage import UsageRecord
+from app.models.workspace import Workspace
 from app.services.citations import validate_citations
 from app.services.events import publish_event
 from app.services.memory import search_memory
 from app.services.prompt import build_prompt
 from app.services.providers.base import NoProviderKeyError, ProviderError
 from app.services.providers.registry import generate_with_fallback
+from app.services.workspaces import workspace_settings
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,17 @@ class AgentJob:
 async def _load_keys(
     session: AsyncSession, workspace_id: UUID, asker_id: UUID
 ) -> list[ProviderKey]:
-    await set_request_context(session, user_id=asker_id)
+    await set_request_context(session, user_id=asker_id, workspace_id=workspace_id)
+    workspace = await session.get(Workspace, workspace_id)
+    if workspace is None:
+        return []
+    settings = workspace_settings(workspace)
+    allowed = list(settings.get("allowed_providers") or [])
+    if not allowed:
+        return []
+    conditions = [ProviderKey.provider.in_(allowed)]
+    if not settings.get("allow_free_tier_keys", True):
+        conditions.append(ProviderKey.tier == "paid")
     user_keys = list(
         (
             await session.execute(
@@ -45,7 +57,7 @@ async def _load_keys(
                 .where(
                     ProviderKey.owner_type == "user",
                     ProviderKey.owner_id == asker_id,
-                    ProviderKey.provider.in_(["gemini", "groq"]),
+                    *conditions,
                 )
                 .order_by(ProviderKey.created_at)
             )
@@ -53,7 +65,6 @@ async def _load_keys(
         .scalars()
         .all()
     )
-    await set_request_context(session, user_id=asker_id, workspace_id=workspace_id)
     workspace_keys = list(
         (
             await session.execute(
@@ -61,7 +72,7 @@ async def _load_keys(
                 .where(
                     ProviderKey.owner_type == "workspace",
                     ProviderKey.workspace_id == workspace_id,
-                    ProviderKey.provider.in_(["gemini", "groq"]),
+                    *conditions,
                 )
                 .order_by(ProviderKey.created_at)
             )
@@ -73,12 +84,21 @@ async def _load_keys(
 
 
 async def _recent_channel_messages(
-    session: AsyncSession, channel_id: UUID, asker_id: UUID, workspace_id: UUID
+    session: AsyncSession,
+    channel_id: UUID,
+    asker_id: UUID,
+    workspace_id: UUID,
+    thread_root_id: UUID | None = None,
 ) -> list[Message]:
     await set_request_context(session, user_id=asker_id, workspace_id=workspace_id)
+    conditions = [Message.channel_id == channel_id, Message.deleted_at.is_(None)]
+    if thread_root_id is not None:
+        conditions.append(
+            or_(Message.id == thread_root_id, Message.thread_root_id == thread_root_id)
+        )
     rows = await session.execute(
         select(Message)
-        .where(Message.channel_id == channel_id, Message.deleted_at.is_(None))
+        .where(*conditions)
         .order_by(Message.created_at.desc(), Message.id.desc())
         .limit(12)
     )
@@ -103,6 +123,11 @@ def _message_event(message: Message | PrivateMessage) -> dict:
         "id": str(message.id),
         "workspace_id": str(message.workspace_id),
         "channel_id": str(message.channel_id) if isinstance(message, Message) else None,
+        "thread_root_id": (
+            str(message.thread_root_id)
+            if isinstance(message, Message) and message.thread_root_id
+            else None
+        ),
         "conversation_id": (
             str(message.conversation_id) if isinstance(message, PrivateMessage) else None
         ),
@@ -151,11 +176,14 @@ async def _fail(
         logger.exception("failed to persist agent error")
 
 
-async def _create_agent_message(session: AsyncSession, job: AgentJob) -> Message | PrivateMessage:
+async def _create_agent_message(
+    session: AsyncSession, job: AgentJob, *, thread_root_id: UUID | None = None
+) -> Message | PrivateMessage:
     if job.scope_type == "channel":
         message = Message(
             workspace_id=job.workspace_id,
             channel_id=job.scope_id,
+            thread_root_id=thread_root_id,
             author_id=job.asker_id,
             author_type="agent",
             client_id=None,
@@ -219,11 +247,18 @@ async def run_agent_job(job: AgentJob) -> None:
             if trigger is None:
                 logger.warning("agent trigger message not found")
                 return
+            thread_root_id = (
+                trigger.thread_root_id
+                if isinstance(trigger, Message) and trigger.thread_root_id
+                else None
+            )
 
             increment("agent_requests_total")
             keys = await _load_keys(session, job.workspace_id, job.asker_id)
             if not keys:
-                agent_message = await _create_agent_message(session, job)
+                agent_message = await _create_agent_message(
+                    session, job, thread_root_id=thread_root_id
+                )
                 await session.commit()
                 await _emit(
                     session,
@@ -243,7 +278,11 @@ async def run_agent_job(job: AgentJob) -> None:
             question = trigger.body.replace("@agent", "").strip() or trigger.body
             if job.scope_type == "channel":
                 recent = await _recent_channel_messages(
-                    session, job.scope_id, job.asker_id, job.workspace_id
+                    session,
+                    job.scope_id,
+                    job.asker_id,
+                    job.workspace_id,
+                    thread_root_id=thread_root_id,
                 )
             else:
                 recent = await _recent_private_messages(
@@ -264,7 +303,7 @@ async def run_agent_job(job: AgentJob) -> None:
                 hits = [hit for hit in hits if hit.scope_type != "channel"]
 
             prompt = build_prompt(question, hits, recent)
-            agent_message = await _create_agent_message(session, job)
+            agent_message = await _create_agent_message(session, job, thread_root_id=thread_root_id)
             await session.commit()
             await set_request_context(session, user_id=job.asker_id, workspace_id=job.workspace_id)
             await _emit(

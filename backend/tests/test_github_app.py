@@ -16,6 +16,7 @@ from app.models.repository import (
     Repository,
     RepositoryWorkspace,
 )
+from app.models.user import User
 from app.services.github_app import GitHubVerificationError
 from app.services.github_indexer import RepoEntry, index_repository, should_index
 
@@ -96,6 +97,107 @@ async def test_install_url_and_callback_link_installation(
     )
     assert row is not None
     assert row.workspace_id == seeded_workspace.id
+
+
+async def test_callback_syncs_selected_repositories_when_app_configured(
+    client, session, seeded_workspace, auth_headers, monkeypatch
+):
+    owner_headers = auth_headers(seeded_workspace.owner_id)
+    started = await client.get(
+        f"/workspaces/{seeded_workspace.id}/github/install-url", headers=owner_headers
+    )
+    state = parse_qs(urlparse(started.json()["url"]).query)["state"][0]
+    queued: list[str] = []
+
+    async def fake_enqueue(repository_id):
+        queued.append(str(repository_id))
+
+    async def fake_repos(installation_id: int):
+        return [
+            {
+                "id": 901,
+                "full_name": "acme/synced",
+                "default_branch": "trunk",
+            }
+        ]
+
+    monkeypatch.setattr("app.api.routes.github.github_app_configured", lambda: True)
+    monkeypatch.setattr("app.api.routes.github.list_installation_repositories", fake_repos)
+    monkeypatch.setattr("app.api.routes.github.enqueue_index", fake_enqueue)
+
+    callback = await client.get(f"/github/callback?installation_id=777&state={state}")
+    assert callback.status_code == 200, callback.text
+    repository_ids = callback.json()["repository_ids"]
+    assert len(repository_ids) == 1
+    assert queued == repository_ids
+
+    from app.core.db import set_request_context
+
+    await session.rollback()
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    repository = await session.scalar(select(Repository).where(Repository.github_repo_id == 901))
+    assert repository is not None
+    assert repository.full_name == "acme/synced"
+    assert repository.default_branch == "trunk"
+    mapping = await session.scalar(
+        select(RepositoryWorkspace).where(RepositoryWorkspace.repository_id == repository.id)
+    )
+    assert mapping is not None
+
+
+async def test_member_can_list_open_pull_requests(
+    client, session, seeded_workspace, auth_headers, monkeypatch
+):
+    repository = await _connect_repo(session, seeded_workspace, repo_id=777)
+
+    class FakePulls:
+        def __init__(self, installation_id: int) -> None:
+            self.installation_id = installation_id
+
+        async def list_pulls(self, full_name: str, state: str = "all"):
+            assert full_name == "acme/widgets"
+            assert state == "open"
+            return [
+                {
+                    "number": 12,
+                    "title": "Harden auth",
+                    "body": "Details",
+                    "state": "open",
+                    "draft": False,
+                    "user": {"login": "octocat"},
+                    "html_url": "https://github.com/acme/widgets/pull/12",
+                    "head": {"ref": "feature/auth"},
+                    "base": {"ref": "main"},
+                    "created_at": "2026-12-01T10:00:00Z",
+                    "updated_at": "2026-12-02T10:00:00Z",
+                }
+            ]
+
+    monkeypatch.setattr("app.api.routes.github.GitHubClient", FakePulls)
+    response = await client.get(
+        f"/repositories/{repository.id}/pulls",
+        headers=auth_headers(seeded_workspace.member_id),
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert len(payload) == 1
+    assert payload[0]["number"] == 12
+    assert payload[0]["title"] == "Harden auth"
+    assert payload[0]["author"] == "octocat"
+
+    outsider = User(
+        email=f"pulls-outsider-{seeded_workspace.member_email.split('@')[0]}@example.com",
+        password_hash="x",
+    )
+    session.add(outsider)
+    await session.commit()
+    denied = await client.get(
+        f"/repositories/{repository.id}/pulls",
+        headers=auth_headers(outsider.id),
+    )
+    assert denied.status_code == 404
 
 
 async def test_connect_repository_creates_lookup_and_queues_index(

@@ -7,7 +7,20 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 
-from app.api.routes import auth, channels, github, keys, messages, private_chat, workspaces
+from app.api.routes import (
+    auth,
+    channels,
+    decisions,
+    github,
+    keys,
+    messages,
+    onboarding,
+    private_chat,
+    reactions,
+    search,
+    workspace_keys,
+    workspaces,
+)
 from app.api.ws import router as ws_router
 from app.core.config import get_settings, validate_runtime_settings
 from app.core.context import clear_context, set_request_id
@@ -95,9 +108,14 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(keys.router)
+    app.include_router(workspace_keys.router)
     app.include_router(workspaces.router)
     app.include_router(channels.router)
     app.include_router(messages.router)
+    app.include_router(reactions.router)
+    app.include_router(decisions.router)
+    app.include_router(search.router)
+    app.include_router(onboarding.router)
     app.include_router(private_chat.router)
     app.include_router(github.router)
     app.include_router(ws_router)

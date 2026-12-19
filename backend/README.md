@@ -77,10 +77,13 @@ cd backend
 ```
 
 The worker listens on the default RQ queue used by agent replies, channel
-message memory indexing, asynchronous share indexing and GitHub repository
-indexing. Inline mode is only intended for local development/tests; when it is
-enabled, message/share indexing runs as in-process background tasks and share
-indexing runs synchronously so validation errors surface in the API response.
+message memory indexing, asynchronous share indexing, decision proposal
+generation/confirmed-decision indexing, PR review streaming and GitHub
+repository indexing. Inline mode is only intended for local
+development/tests; when it is enabled, message/share indexing runs as
+in-process background tasks, PR reviews run inline, share indexing runs
+synchronously so validation errors surface in the API response, and decision
+proposals run synchronously in the request.
 
 ## API overview
 
@@ -89,13 +92,41 @@ indexing runs synchronously so validation errors surface in the API response.
   `POST /auth/logout`, `GET /auth/me`, `GET /auth/github`,
   `GET /auth/github/callback`
 - Provider keys: `POST/GET/DELETE /me/keys`
-- Workspaces/invites: `/workspaces`, `/workspaces/{id}/invites`, `/invites/{token}/accept`
-- Channels/messages: `/workspaces/{id}/channels`, `/channels/{id}/...`, `/messages/{id}`
-- Private chats/shares: `/workspaces/{id}/private/conversations`, private message
-  routes and share/unshare routes
-- Realtime: `/ws` (JWT first-frame auth)
-- GitHub: install URL/callback, repository connect/list, webhook receiver and PR
-  review route; GitHub access is read-only.
+- Workspaces/invites/settings: `/workspaces`, `/workspaces/{id}/members`,
+  `/workspaces/{id}/invites`, `/invites/{token}/accept`, owner-only
+  `DELETE /workspaces/{id}` with full data cascade, and workspace settings via
+  `PATCH /workspaces/{id}` or `PATCH /workspaces/{id}/settings`
+  (`allowed_providers`, `allow_free_tier_keys`, `default_share_scope`).
+- Workspace provider keys: owner/admin-only
+  `POST/GET/DELETE /workspaces/{id}/keys`, used as shared fallback keys after
+  each member's own keys and filtered by the workspace provider/free-tier
+  settings.
+- Channels/messages: `/workspaces/{id}/channels`, `/channels/{id}/...`,
+  `/messages/{id}`, including thread replies via `thread_root_id`,
+  `GET /channels/{id}/messages?thread_root_id=...`, and emoji reactions via
+  `/channels/{id}/messages/{message_id}/reactions`.
+- Unread/typing: `GET /channels/{id}/unread`, `GET /workspaces/{id}/unread`,
+  `POST /channels/{id}/read`, plus WebSocket `typing` and `read.ack` frames
+  (`read.ack` broadcasts user read receipts/subscriber reconciliation).
+- Search/usage: `GET /workspaces/{id}/search?q=...` searches memory/vector
+  results with keyword fallback across messages, decisions and repository
+  documents; `GET /workspaces/{id}/usage?days=30` returns workspace/member
+  request and token totals, with member scope limited to the caller.
+- Decision log/onboarding: channel and workspace decision routes
+  (`/channels/{id}/decisions`, `/channels/{id}/decisions/propose`,
+  `.../confirm`; `/workspaces/{id}/decisions`), repository/channel onboarding
+  summaries at `/channels/{id}/onboarding-summary` and
+  `/repositories/{id}/onboarding-summary`, and commit/PR references extracted
+  into `repo_ref` for traceable citations.
+- Private chats/shares: `/workspaces/{id}/private-conversations`, private message
+  routes, `DELETE /private-conversations/{id}`, and share/unshare routes.
+- Realtime: `/ws` (JWT first-frame auth).
+- GitHub: install URL/callback (syncs selected installation repositories when
+  the App is configured), repository connect/list, open pull request listing,
+  webhook receiver and PR review route; GitHub access is read-only.
+- PR review runs inline in development/tests and is queued to the RQ worker when
+  `RUN_JOBS_INLINE=false`, streaming `message.delta` and `message.completed`
+  events into the requesting channel.
 
 ## Tests and gates
 

@@ -172,8 +172,8 @@ class GitHubClient:
         response = await self.get(f"/repos/{full_name}/issues", {"state": "all", "per_page": "100"})
         return [item for item in response.json() if "pull_request" not in item]
 
-    async def list_pulls(self, full_name: str) -> list[dict[str, Any]]:
-        response = await self.get(f"/repos/{full_name}/pulls", {"state": "all", "per_page": "100"})
+    async def list_pulls(self, full_name: str, state: str = "all") -> list[dict[str, Any]]:
+        response = await self.get(f"/repos/{full_name}/pulls", {"state": state, "per_page": "100"})
         return list(response.json())
 
     async def list_commits(self, full_name: str, ref: str) -> list[dict[str, Any]]:
@@ -321,7 +321,14 @@ async def index_repository(repository_id: UUID) -> None:
                 if not changed:
                     continue
                 chunks = chunk_symbols(redacted, path=entry.path)
-                await _index_chunks(session, repository, document, chunks, owner_id)
+                await _index_chunks(
+                    session,
+                    repository,
+                    document,
+                    chunks,
+                    owner_id,
+                    extra_ref={"commit_sha": ref_sha},
+                )
 
             for issue in await client.list_issues(repository.full_name):
                 path = f"issues/{issue['number']}"
@@ -344,6 +351,7 @@ async def index_repository(repository_id: UUID) -> None:
                         document,
                         [MemoryChunk(content=content, repo_ref={"path": path})],
                         owner_id,
+                        extra_ref={"issue_number": issue["number"]},
                     )
 
             for pull in await client.list_pulls(repository.full_name):
@@ -361,12 +369,18 @@ async def index_repository(repository_id: UUID) -> None:
                 )
                 seen.add(("pull", path))
                 if changed:
+                    head = pull.get("head")
+                    head_sha = head.get("sha") if isinstance(head, dict) else None
+                    extra_ref: dict[str, Any] = {"pr_number": pull["number"]}
+                    if head_sha:
+                        extra_ref["commit_sha"] = str(head_sha)
                     await _index_chunks(
                         session,
                         repository,
                         document,
                         [MemoryChunk(content=content, repo_ref={"path": path})],
                         owner_id,
+                        extra_ref=extra_ref,
                     )
 
             commits = await client.list_commits(repository.full_name, ref_sha)
@@ -391,6 +405,7 @@ async def index_repository(repository_id: UUID) -> None:
                         document,
                         [MemoryChunk(content=content, repo_ref={"path": path})],
                         owner_id,
+                        extra_ref={"commit_sha": sha},
                     )
 
             existing = (
@@ -434,13 +449,29 @@ async def _index_chunks(
     document: RepoDocument,
     chunks: list[MemoryChunk],
     owner_id: UUID,
+    *,
+    extra_ref: dict[str, Any] | None = None,
 ) -> None:
     if not chunks:
         return
+    base_ref: dict[str, Any] = {
+        "repository_id": str(repository.id),
+        "repository": repository.full_name,
+        "path": document.path,
+        "document_kind": document.kind,
+    }
+    if document.kind in {"issue", "pull"}:
+        number = document.metadata_json.get("number")
+        if number is not None:
+            base_ref["issue_number" if document.kind == "issue" else "pr_number"] = number
+    if document.kind == "commit":
+        base_ref["commit_sha"] = document.sha
+    if extra_ref:
+        base_ref.update(extra_ref)
     prepared = [
         MemoryChunk(
             content=chunk.content,
-            repo_ref={**(chunk.repo_ref or {}), "repository_id": str(repository.id)},
+            repo_ref={**base_ref, **(chunk.repo_ref or {})},
         )
         for chunk in chunks
     ]

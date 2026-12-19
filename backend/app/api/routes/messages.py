@@ -18,6 +18,7 @@ from app.services.messages import (
     list_messages,
     post_message,
 )
+from app.services.reactions import reaction_map
 from app.workers.queue import enqueue_agent_job, enqueue_message_index
 
 router = APIRouter(tags=["messages"])
@@ -34,6 +35,7 @@ def _event(message) -> dict:
         "id": str(message.id),
         "workspace_id": str(message.workspace_id),
         "channel_id": str(message.channel_id),
+        "thread_root_id": str(message.thread_root_id) if message.thread_root_id else None,
         "author_id": str(message.author_id),
         "author_type": message.author_type,
         "client_id": message.client_id,
@@ -65,6 +67,7 @@ async def create(
             author=user,
             client_id=payload.client_id,
             body=payload.body,
+            thread_root_id=payload.thread_root_id,
         )
     except (ChannelError, MessageError) as exc:
         await session.rollback()
@@ -98,16 +101,33 @@ async def create(
 async def index(
     channel_id: UUID,
     after: UUID | None = Query(default=None),
+    thread_root_id: UUID | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> list[MessageOut]:
     try:
         channel = await assert_channel_access(session, channel_id, user.id)
-        messages = await list_messages(session, channel=channel, after=after, limit=limit)
+        messages = await list_messages(
+            session,
+            channel=channel,
+            after=after,
+            limit=limit,
+            thread_root_id=thread_root_id,
+        )
     except (ChannelError, MessageError) as exc:
         raise _error(exc) from None
-    return [MessageOut.model_validate(message) for message in messages]
+    reactions = await reaction_map(
+        session,
+        workspace_id=channel.workspace_id,
+        message_ids=[message.id for message in messages],
+    )
+    return [
+        MessageOut.model_validate(message).model_copy(
+            update={"reactions": reactions.get(message.id, [])}
+        )
+        for message in messages
+    ]
 
 
 @router.patch("/messages/{message_id}", response_model=MessageOut)
@@ -125,11 +145,21 @@ async def update(
         await session.rollback()
         raise _error(exc) from None
     await session.commit()
+    reactions = (
+        await reaction_map(
+            session,
+            workspace_id=message.workspace_id,
+            message_ids=[message.id],
+        )
+    ).get(message.id, [])
     await publish_event(
         message.workspace_id,
         "channel",
         message.channel_id,
-        {"type": "message.updated", "message": _event(message)},
+        {
+            "type": "message.updated",
+            "message": {**_event(message), "reactions": [item.model_dump() for item in reactions]},
+        },
     )
     await enqueue_message_index(
         workspace_id=message.workspace_id,
@@ -137,7 +167,7 @@ async def update(
         message_id=message.id,
         author_id=user.id,
     )
-    return MessageOut.model_validate(message)
+    return MessageOut.model_validate(message).model_copy(update={"reactions": reactions})
 
 
 @router.delete("/messages/{message_id}", status_code=status.HTTP_204_NO_CONTENT)

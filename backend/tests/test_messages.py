@@ -113,6 +113,60 @@ async def test_cross_workspace_channel_write_is_404(client, seeded_two_workspace
     assert response.status_code == 404
 
 
+async def test_thread_replies_are_stored_and_filterable(client, seeded_workspace, auth_headers):
+    headers = auth_headers(seeded_workspace.member_id)
+    root = await client.post(
+        f"/channels/{seeded_workspace.channel_id}/messages",
+        json={"client_id": "thread-root", "body": "start a thread"},
+        headers=headers,
+    )
+    assert root.status_code == 201, root.text
+    root_id = root.json()["id"]
+    assert root.json()["thread_root_id"] is None
+
+    reply = await client.post(
+        f"/channels/{seeded_workspace.channel_id}/messages",
+        json={
+            "client_id": "thread-reply",
+            "body": "first reply",
+            "thread_root_id": root_id,
+        },
+        headers=headers,
+    )
+    assert reply.status_code == 201, reply.text
+    assert reply.json()["thread_root_id"] == root_id
+
+    nested = await client.post(
+        f"/channels/{seeded_workspace.channel_id}/messages",
+        json={
+            "client_id": "thread-nested",
+            "body": "reply to a reply",
+            "thread_root_id": reply.json()["id"],
+        },
+        headers=headers,
+    )
+    assert nested.status_code == 201, nested.text
+    assert nested.json()["thread_root_id"] == root_id
+
+    listed = await client.get(
+        f"/channels/{seeded_workspace.channel_id}/messages?thread_root_id={root_id}",
+        headers=headers,
+    )
+    assert listed.status_code == 200
+    assert [item["body"] for item in listed.json()] == ["first reply", "reply to a reply"]
+
+    missing = await client.post(
+        f"/channels/{seeded_workspace.channel_id}/messages",
+        json={
+            "client_id": "thread-missing",
+            "body": "nope",
+            "thread_root_id": str(uuid.uuid4()),
+        },
+        headers=headers,
+    )
+    assert missing.status_code == 404
+
+
 async def test_redacted_message_row_contains_no_secret(
     client, session, seeded_workspace, auth_headers
 ):

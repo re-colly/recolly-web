@@ -86,17 +86,17 @@ async def share_conversation(
     session.add(share)
     await session.flush()
 
+    shared_bodies = [redact_secrets(message.body).text for message in messages]
     copied: list[Message] = []
     if channel is not None:
         for index, private_message in enumerate(messages):
-            body = redact_secrets(private_message.body).text
             message = Message(
                 workspace_id=conversation.workspace_id,
                 channel_id=channel.id,
                 author_id=shared_by,
                 author_type="agent" if private_message.role == "assistant" else "user",
                 client_id=f"share-{share.id}-{index}",
-                body=body,
+                body=shared_bodies[index],
                 citations=[],
                 status="complete",
             )
@@ -106,7 +106,7 @@ async def share_conversation(
         share.copied_message_ids = [str(message.id) for message in copied]
 
     if index_content:
-        chunks = [MemoryChunk(content=message.body) for message in messages]
+        chunks = [MemoryChunk(content=body) for body in shared_bodies]
         await index_memory(
             session,
             chunks,

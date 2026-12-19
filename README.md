@@ -42,23 +42,34 @@ For production/staging configuration, use `.env.production.example` and the
 
 - Email/password auth with 15-minute JWT access tokens, rotating 30-day
   `HttpOnly` refresh cookies and rate limiting, plus GitHub OAuth sign-in.
-- Workspaces, memberships, invites, role management and last-owner protection.
+- Workspaces, memberships, invites, role management and last-owner protection,
+  plus workspace settings (allowed providers, free-tier key policy, default
+  sharing scope) and owner/admin workspace-level provider key administration.
 - Public and restricted channels, channel membership, archive and messaging with
-  idempotency, cursor history and author-only edit/delete.
+  idempotency, cursor history, thread replies, author-only edit/delete, emoji
+  reactions, per-channel unread/read tracking and cascading
+  workspace/private-conversation deletion.
 - WebSocket delivery with first-frame JWT auth and Redis fan-out, excluding
-  channels the user cannot see.
+  channels the user cannot see, including typing and read.ack events.
+- Decision log proposals with async worker generation, confirmation and memory
+  indexing; workspace search with keyword fallback; usage dashboard by member,
+  provider and request type; and deterministic channel/repository onboarding
+  summaries.
 - Per-user provider key vault (AES-GCM), key validation, masking and Gemini/Groq
   streaming adapters with retries and fallback.
 - Permissioned memory: chunked and embedded channel messages, shares and GitHub
   documents using `gemini-embedding-001` (768 dimensions), with hybrid vector +
-  keyword RRF retrieval and model pinning.
+  keyword RRF retrieval, model pinning, and commit/PR reference extraction in
+  `repo_ref` for traceable citations.
 - Agent streaming pipeline with asker-key-first selection, untrusted-source
   prompt wrapping, citation validation, usage records and error events.
 - Private conversations that stay unindexed until shared; sharing copies
   redacted messages into a target channel/workspace and unsharing removes the
   copies and share-sourced memory.
-- Read-only GitHub App integration: signed webhooks, install/repository linking,
-  exclusions/redaction/indexing and PR review summaries.
+- Read-only GitHub App integration: signed webhooks, install/repository linking
+  (auto-syncing selected installation repositories when the App is configured),
+  open PR listing, exclusions/redaction/indexing and streamed PR reviews that run
+  in the worker when jobs are not inline.
 - PostgreSQL RLS with `FORCE ROW LEVEL SECURITY` and a non-owner application
   role. The permission/leak suite is a release blocker.
 - Structured logs with request/user/workspace correlation IDs and a secret

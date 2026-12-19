@@ -9,7 +9,7 @@ from app.core.config import get_settings
 from app.core.db import set_request_context
 from app.models.membership import Membership
 from app.models.memory import MemoryItem
-from app.models.message import Message
+from app.models.message import Message, PrivateConversation, PrivateMessage
 from app.models.user import User
 
 DIM = get_settings().embedding_dim
@@ -189,6 +189,40 @@ async def test_share_copies_redacts_indexes_and_unshare_removes(
     assert (
         await session.scalar(select(MemoryItem).where(MemoryItem.source_type == "share"))
     ) is None
+
+
+async def test_deleting_conversation_removes_share_copies_and_memory(
+    client, session, seeded_workspace, auth_headers
+):
+    headers = auth_headers(seeded_workspace.member_id)
+    conversation = await _conversation(client, seeded_workspace.id, headers)
+    message = await _send(client, conversation["id"], headers, "delete with conversation")
+    shared = await client.post(
+        f"/private-conversations/{conversation['id']}/share",
+        json={
+            "message_ids": [message["id"]],
+            "target_scope_type": "channel",
+            "target_scope_id": str(seeded_workspace.channel_id),
+        },
+        headers=headers,
+    )
+    assert shared.status_code == 201, shared.text
+    copied_ids = shared.json()["copied_message_ids"]
+
+    deleted = await client.delete(f"/private-conversations/{conversation['id']}", headers=headers)
+    assert deleted.status_code == 204, deleted.text
+    assert (
+        await client.get(f"/private-conversations/{conversation['id']}/messages", headers=headers)
+    ).status_code == 404
+
+    await session.rollback()
+    await set_request_context(
+        session, user_id=seeded_workspace.member_id, workspace_id=seeded_workspace.id
+    )
+    assert (await session.scalar(select(Message).where(Message.id.in_(copied_ids)))) is None
+    assert await session.scalar(select(MemoryItem)) is None
+    assert await session.scalar(select(PrivateConversation)) is None
+    assert await session.scalar(select(PrivateMessage)) is None
 
 
 async def test_share_to_workspace_indexes_without_channel_copy(

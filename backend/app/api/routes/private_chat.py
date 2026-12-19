@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import WorkspaceContext, get_current_user, require_workspace_role
 from app.core.config import get_settings
-from app.core.db import get_session
+from app.core.db import get_session, set_request_context
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.private_chat import (
     ConversationCreate,
     ConversationOut,
@@ -22,6 +23,7 @@ from app.services.events import publish_event
 from app.services.private_chat import (
     PrivateChatError,
     create_conversation,
+    delete_conversation,
     get_conversation,
     list_conversations,
     list_messages,
@@ -29,6 +31,7 @@ from app.services.private_chat import (
 )
 from app.services.providers.base import NoProviderKeyError
 from app.services.shares import ShareError, share_conversation, unshare
+from app.services.workspaces import workspace_settings
 from app.workers.queue import enqueue_agent_job, enqueue_share_index
 
 router = APIRouter(tags=["private-chat"])
@@ -83,6 +86,40 @@ async def index(
         session, workspace_id=ctx.workspace_id, user_id=ctx.user.id
     )
     return [ConversationOut.model_validate(conversation) for conversation in conversations]
+
+
+@router.delete(
+    "/private-conversations/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def destroy_conversation(
+    conversation_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    try:
+        removed_messages = await delete_conversation(
+            session, conversation_id=conversation_id, user_id=user.id
+        )
+    except PrivateChatError as exc:
+        await session.rollback()
+        raise _error(exc) from None
+    await session.commit()
+    for workspace_id, channel_id, message_id in removed_messages:
+        await publish_event(
+            workspace_id,
+            "channel",
+            channel_id,
+            {
+                "type": "message.deleted",
+                "message_id": str(message_id),
+                "message": {
+                    "id": str(message_id),
+                    "workspace_id": str(workspace_id),
+                    "channel_id": str(channel_id),
+                },
+            },
+        )
 
 
 @router.get(
@@ -156,12 +193,29 @@ async def share(
         conversation = await get_conversation(
             session, conversation_id=conversation_id, user_id=user.id
         )
+        target_scope_type = payload.target_scope_type
+        target_scope_id = payload.target_scope_id
+        if target_scope_type is None:
+            await set_request_context(
+                session, user_id=user.id, workspace_id=conversation.workspace_id
+            )
+            workspace = await session.get(Workspace, conversation.workspace_id)
+            target_scope_type = (
+                workspace_settings(workspace)["default_share_scope"]
+                if workspace is not None
+                else "channel"
+            )
+        if target_scope_id is None:
+            if target_scope_type == "workspace":
+                target_scope_id = conversation.workspace_id
+            else:
+                raise ShareError(422, "target_scope_id is required when sharing to a channel")
         share_row = await share_conversation(
             session,
             conversation=conversation,
             message_ids=payload.message_ids,
-            target_scope_type=payload.target_scope_type,
-            target_scope_id=payload.target_scope_id,
+            target_scope_type=target_scope_type,
+            target_scope_id=target_scope_id,
             shared_by=user.id,
             index_content=inline,
         )

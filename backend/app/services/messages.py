@@ -27,6 +27,7 @@ async def post_message(
     author: User,
     client_id: str | None,
     body: str,
+    thread_root_id: UUID | None = None,
 ) -> tuple[Message, bool]:
     if channel.archived_at is not None:
         raise MessageError(409, "channel is archived")
@@ -41,10 +42,23 @@ async def post_message(
         )
         if existing is not None:
             return existing, False
+    if thread_root_id is not None:
+        root = await session.scalar(
+            select(Message).where(
+                Message.id == thread_root_id,
+                Message.channel_id == channel.id,
+                Message.deleted_at.is_(None),
+            )
+        )
+        if root is None:
+            raise MessageError(404, "thread root not found")
+        # Threads are one level deep: replying to a reply joins the same root thread.
+        thread_root_id = root.thread_root_id or root.id
     redacted = redact_secrets(body)
     message = Message(
         workspace_id=channel.workspace_id,
         channel_id=channel.id,
+        thread_root_id=thread_root_id,
         author_id=author.id,
         author_type="user",
         client_id=client_id,
@@ -63,9 +77,12 @@ async def list_messages(
     channel: Channel,
     after: UUID | None,
     limit: int,
+    thread_root_id: UUID | None = None,
 ) -> list[Message]:
     await set_request_context(session, workspace_id=channel.workspace_id)
     conditions = [Message.channel_id == channel.id, Message.deleted_at.is_(None)]
+    if thread_root_id is not None:
+        conditions.append(Message.thread_root_id == thread_root_id)
     if after is not None:
         cursor = await session.scalar(
             select(Message).where(Message.id == after, Message.channel_id == channel.id)

@@ -110,3 +110,70 @@ async def test_last_owner_cannot_be_removed(client, seeded_workspace, auth_heade
         headers=auth_headers(seeded_workspace.owner_id),
     )
     assert response.status_code == 409
+
+
+async def test_members_are_listed_and_only_owner_deletes_workspace(
+    client, seeded_workspace, auth_headers
+):
+    listed = await client.get(
+        f"/workspaces/{seeded_workspace.id}/members",
+        headers=auth_headers(seeded_workspace.member_id),
+    )
+    assert listed.status_code == 200
+    by_id = {item["user_id"]: item for item in listed.json()}
+    assert by_id[str(seeded_workspace.owner_id)]["role"] == "owner"
+    assert by_id[str(seeded_workspace.member_id)]["role"] == "member"
+    assert by_id[str(seeded_workspace.member_id)]["email"] == seeded_workspace.member_email
+
+    denied = await client.delete(
+        f"/workspaces/{seeded_workspace.id}",
+        headers=auth_headers(seeded_workspace.member_id),
+    )
+    assert denied.status_code == 403
+
+    posted = await client.post(
+        f"/channels/{seeded_workspace.channel_id}/messages",
+        json={"client_id": "delete-with-workspace", "body": "bye"},
+        headers=auth_headers(seeded_workspace.member_id),
+    )
+    assert posted.status_code == 201, posted.text
+    conversation = await client.post(
+        f"/workspaces/{seeded_workspace.id}/private-conversations",
+        json={"title": "member private chat"},
+        headers=auth_headers(seeded_workspace.member_id),
+    )
+    assert conversation.status_code == 201, conversation.text
+
+    deleted = await client.delete(
+        f"/workspaces/{seeded_workspace.id}",
+        headers=auth_headers(seeded_workspace.owner_id),
+    )
+    assert deleted.status_code == 204, deleted.text
+    assert (
+        await client.get(
+            f"/workspaces/{seeded_workspace.id}",
+            headers=auth_headers(seeded_workspace.owner_id),
+        )
+    ).status_code == 404
+
+    from sqlalchemy import text
+
+    from app.core.db import SessionLocal, set_request_context
+
+    async with SessionLocal() as check:
+        await set_request_context(
+            check, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+        )
+        for table in ["messages", "channels", "memberships", "private_conversations"]:
+            count = await check.scalar(
+                text(f"SELECT count(*) FROM {table} WHERE workspace_id = :ws"),
+                {"ws": seeded_workspace.id},
+            )
+            assert count == 0, table
+        assert (
+            await check.scalar(
+                text("SELECT count(*) FROM workspaces WHERE id = :ws"),
+                {"ws": seeded_workspace.id},
+            )
+            == 0
+        )

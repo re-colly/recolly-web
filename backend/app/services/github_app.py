@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
+from typing import Any
 
 import httpx
 import jwt
@@ -16,8 +17,13 @@ class GitHubVerificationError(Exception):
     pass
 
 
+def github_app_configured(settings=None) -> bool:
+    current = settings or get_settings()
+    return bool(current.github_app_id and current.github_app_private_key)
+
+
 def _verification_configured(settings) -> bool:
-    if settings.github_app_id and settings.github_app_private_key:
+    if github_app_configured(settings):
         return True
     if settings.environment in {"dev", "test"}:
         return False
@@ -120,6 +126,36 @@ async def verify_installation(installation_id: int) -> None:
         response.raise_for_status()
     except (httpx.HTTPError, RuntimeError) as exc:
         raise GitHubVerificationError("could not verify GitHub installation") from exc
+
+
+async def list_installation_repositories(installation_id: int) -> list[dict[str, Any]]:
+    """List repositories the admin selected on the GitHub App install page."""
+    if not github_app_configured():
+        return []
+    settings = get_settings()
+    token = await installation_token(installation_id)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    repositories: list[dict[str, Any]] = []
+    page = 1
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        while True:
+            response = await client.get(
+                f"{settings.github_api_base_url.rstrip('/')}/installation/repositories",
+                params={"per_page": "100", "page": str(page)},
+                headers=headers,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            items = list(payload.get("repositories", []))
+            repositories.extend(items)
+            if len(items) < 100:
+                break
+            page += 1
+    return repositories
 
 
 async def verify_repository_in_installation(
