@@ -17,6 +17,10 @@ class GitHubVerificationError(Exception):
     pass
 
 
+class GitHubAppSetupError(RuntimeError):
+    """This process is missing the GitHub App id or a usable private key."""
+
+
 def github_app_configured(settings=None) -> bool:
     current = settings or get_settings()
     return bool(current.github_app_id and current.github_app_private_key)
@@ -44,13 +48,16 @@ def _app_private_key() -> str:
 def app_jwt() -> str:
     settings = get_settings()
     if not settings.github_app_id or not settings.github_app_private_key:
-        raise RuntimeError("GitHub App credentials are not configured")
+        raise GitHubAppSetupError("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY are required")
     now = int(time.time())
-    return jwt.encode(
-        {"iat": now - 60, "exp": now + 540, "iss": settings.github_app_id},
-        _app_private_key(),
-        algorithm="RS256",
-    )
+    try:
+        return jwt.encode(
+            {"iat": now - 60, "exp": now + 540, "iss": settings.github_app_id},
+            _app_private_key(),
+            algorithm="RS256",
+        )
+    except (jwt.PyJWTError, TypeError, ValueError):
+        raise GitHubAppSetupError("GITHUB_APP_PRIVATE_KEY is not a valid key") from None
 
 
 def create_install_state(*, workspace_id: str, user_id: str) -> str:

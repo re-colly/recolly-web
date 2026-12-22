@@ -15,6 +15,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.db import set_request_context
 from app.models.memory import MemoryItem
+from app.models.provider_key import ProviderKey
 from app.models.repository import (
     GitHubInstallation,
     RepoDocument,
@@ -23,7 +24,7 @@ from app.models.repository import (
 )
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.github_app import GitHubVerificationError
+from app.services.github_app import GitHubAppSetupError, GitHubVerificationError, app_jwt
 from app.services.github_indexer import RepoEntry, index_repository, should_index
 
 
@@ -736,3 +737,62 @@ async def test_admin_can_remove_a_repository(
     assert await _connected_github_ids(session, seeded_workspace) == set()
     again = await client.delete(path, headers=auth_headers(seeded_workspace.owner_id))
     assert again.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (GitHubAppSetupError("no key"), "failed_setup"),
+        (401, "failed_setup"),
+        (404, "failed_access"),
+        (500, "failed"),
+        (ValueError("surprise"), "failed"),
+    ],
+)
+async def test_a_failed_read_says_who_can_fix_it(
+    session, seeded_workspace, monkeypatch, error, expected
+):
+    repository = await _connect_repo(session, seeded_workspace)
+    if isinstance(error, int):
+        response = httpx.Response(error, request=httpx.Request("GET", "https://example.com"))
+        error = httpx.HTTPStatusError("refused", request=response.request, response=response)
+
+    class RefusedClient(FakeClient):
+        async def get_branch_sha(self, full_name: str, branch: str) -> str:
+            raise error
+
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", RefusedClient)
+    await index_repository(repository.id)
+    await session.rollback()
+    await set_request_context(session, workspace_id=seeded_workspace.id)
+    await session.refresh(repository)
+    assert repository.status == expected
+
+
+def test_a_broken_app_key_is_a_setup_error(monkeypatch):
+    monkeypatch.setattr(get_settings(), "github_app_id", "1")
+    monkeypatch.setattr(get_settings(), "github_app_private_key", "-----BEGIN RSA PRIVATE KEY-----")
+    with pytest.raises(GitHubAppSetupError):
+        app_jwt()
+
+
+async def test_a_saved_ai_key_that_cannot_be_opened_does_not_stop_reading(
+    session, seeded_workspace, monkeypatch
+):
+    repository = await _connect_repo(session, seeded_workspace)
+    await set_request_context(session, user_id=seeded_workspace.owner_id)
+    session.add(
+        ProviderKey(
+            owner_type="user",
+            owner_id=seeded_workspace.owner_id,
+            provider="gemini",
+            ciphertext=b"0" * 40,
+            key_version=1,
+            last4="0000",
+            tier="free",
+        )
+    )
+    await session.commit()
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", FakeClient)
+    await index_repository(repository.id)
+    assert await _repository_memory(session, seeded_workspace)

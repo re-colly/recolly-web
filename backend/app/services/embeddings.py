@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
+from cryptography.exceptions import InvalidTag
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +15,8 @@ from app.services.key_vault import decrypt_key
 from app.services.providers.base import LLMProvider, NoProviderKeyError
 from app.services.providers.gemini import GeminiProvider
 from app.services.workspaces import workspace_settings
+
+logger = logging.getLogger(__name__)
 
 
 async def _embedding_key(session: AsyncSession, workspace_id: UUID, user_id: UUID) -> ProviderKey:
@@ -64,7 +68,11 @@ async def embed_texts(
         return []
     if provider is None:
         key = await _embedding_key(session, workspace_id, user_id)
-        plaintext = decrypt_key(key.ciphertext, key.key_version)
+        try:
+            plaintext = decrypt_key(key.ciphertext, key.key_version)
+        except (InvalidTag, RuntimeError, ValueError):
+            logger.error("a saved AI key can't be opened; is KEK_MASTER_KEY the same everywhere?")
+            raise NoProviderKeyError("The saved Gemini key can't be opened") from None
         provider = GeminiProvider(plaintext)
     vectors = await provider.embed(texts)
     expected = get_settings().embedding_dim

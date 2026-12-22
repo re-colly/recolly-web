@@ -283,6 +283,8 @@ export interface Repository {
   fullName: string;
   defaultBranch: string;
   status: "queued" | "indexing" | "ready" | "failed";
+  /** Only when failed: the server's GitHub App settings, access on GitHub, or anything else. */
+  failure?: "setup" | "access" | "other";
   /** Files, issues, pull requests and commits saved so far. */
   documentsRead: number;
 }

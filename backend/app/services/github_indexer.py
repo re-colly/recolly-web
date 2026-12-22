@@ -25,7 +25,11 @@ from app.models.repository import (
 )
 from app.models.workspace import Workspace
 from app.services.chunking import MemoryChunk, chunk_symbols
-from app.services.github_app import installation_token, list_installation_repositories
+from app.services.github_app import (
+    GitHubAppSetupError,
+    installation_token,
+    list_installation_repositories,
+)
 from app.services.memory import index_memory
 from app.services.providers.base import NoProviderKeyError, ProviderError
 from app.services.redaction import redact_secrets
@@ -309,6 +313,17 @@ async def index_repository(repository_id: UUID) -> None:
             await lock.execute(select(func.pg_advisory_unlock(lock_key)))
 
 
+def _failed_status(exc: Exception) -> str:
+    """Say who can fix a failed read. The app explains each status to the team."""
+    if isinstance(exc, GitHubAppSetupError):
+        return "failed_setup"
+    if isinstance(exc, httpx.HTTPStatusError):
+        # GitHub turned down the app itself (401) or its access to the repository (403, 404).
+        code = exc.response.status_code
+        return {401: "failed_setup", 403: "failed_access", 404: "failed_access"}.get(code, "failed")
+    return "failed"
+
+
 async def _read_repository(repository_id: UUID) -> None:
     async with SessionLocal() as session:
         mapping = await session.scalar(
@@ -511,13 +526,13 @@ async def _read_repository(repository_id: UUID) -> None:
             )
             repository.status = "indexed"
             await session.commit()
-        except Exception:
+        except Exception as exc:
             logger.exception("repository indexing failed")
             await session.rollback()
             await set_request_context(session, workspace_id=workspace_id)
             repository = await session.get(Repository, repository_id)
             if repository is not None:
-                repository.status = "failed"
+                repository.status = _failed_status(exc)
                 await session.commit()
 
 
