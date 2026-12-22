@@ -560,6 +560,10 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
       r.status = "indexing";
       setTimeout(() => (r.status = "ready"), 4000);
     },
+    async removeRepository(wsId, repoId) {
+      await wait();
+      db.repos[wsId] = (db.repos[wsId] ?? []).filter((r) => r.id !== repoId);
+    },
     async githubInstallUrl() {
       await wait();
       return "https://github.com/apps/your-recolly-app/installations/new";

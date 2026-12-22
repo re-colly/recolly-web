@@ -25,10 +25,14 @@ from app.models.repository import (
 )
 from app.models.workspace import Workspace
 from app.services.chunking import MemoryChunk, chunk_symbols
-from app.services.github_app import installation_token
+from app.services.github_app import installation_token, list_installation_repositories
 from app.services.memory import index_memory
 from app.services.providers.base import NoProviderKeyError, ProviderError
 from app.services.redaction import redact_secrets
+from app.services.repositories import (
+    add_installation_repositories,
+    remove_installation_repositories,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -565,6 +569,41 @@ async def _index_chunks(
         await index_memory(session, prepared, embeddings=[None] * len(prepared), **target)
 
 
+async def _follow_installation(
+    session: AsyncSession, link: GitHubInstallation, event: str, payload: dict[str, Any]
+) -> None:
+    """Apply an uninstall, or a change to the picked repositories, made on GitHub."""
+    from app.workers.indexer import enqueue_index
+
+    target = {"workspace_id": link.workspace_id, "installation_id": link.installation_id}
+    to_read: list[UUID] = []
+    if event == "installation":
+        if payload.get("action") != "deleted":
+            return
+        await remove_installation_repositories(session, **target)
+        await session.delete(link)
+    else:
+        removed = {int(item["id"]) for item in payload.get("repositories_removed") or []}
+        await remove_installation_repositories(session, only=removed, **target)
+        added = {int(item["id"]) for item in payload.get("repositories_added") or []}
+        if added:
+            # The event leaves out the default branch, so ask GitHub for the full details.
+            try:
+                selected = await list_installation_repositories(link.installation_id)
+            except (httpx.HTTPError, RuntimeError):
+                logger.warning("could not list added repositories", exc_info=True)
+                selected = []
+            to_read = await add_installation_repositories(
+                session,
+                selected=[item for item in selected if item.get("id") in added],
+                created_by=None,
+                **target,
+            )
+    await session.commit()
+    for repository_id in to_read:
+        await enqueue_index(repository_id)
+
+
 async def handle_webhook(event: str, payload: dict[str, Any]) -> None:
     installation = payload.get("installation") or {}
     installation_id = installation.get("id")
@@ -579,6 +618,9 @@ async def handle_webhook(event: str, payload: dict[str, Any]) -> None:
         if link is None:
             return
         await set_request_context(session, workspace_id=link.workspace_id)
+        if event in {"installation", "installation_repositories"}:
+            await _follow_installation(session, link, event, payload)
+            return
         repository_data = payload.get("repository") or {}
         if not repository_data and event == "pull_request":
             repository_data = (payload.get("pull_request") or {}).get("base", {}).get("repo", {})

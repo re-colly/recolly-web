@@ -287,6 +287,7 @@ export interface Repository {
   documentsRead: number;
 }
 // POST /workspaces/:id/repositories/:repositoryId/index -> Repository (admins: read it again)
+// DELETE /workspaces/:id/repositories/:repositoryId (admins: remove it and what was read)
 // POST /workspaces/:id/github/install -> { installUrl: string }
 // GET  /workspaces/:id/repositories -> Repository[]
 
