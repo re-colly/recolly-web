@@ -299,6 +299,7 @@ export const httpApi: ApiClient = {
   readRepositoryAgain: async (ws, id) => {
     await req("POST", `/workspaces/${ws}/repositories/${id}/index`);
   },
+  removeRepository: (ws, id) => req("DELETE", `/workspaces/${ws}/repositories/${id}`),
   githubInstallUrl: async (ws) => (await req<{ url: string }>("GET", `/workspaces/${ws}/github/install-url`)).url,
 
   listMyKeys: async () => (await req<WireKey[]>("GET", "/me/keys")).map((k) => toKey(k, "me")),

@@ -16,6 +16,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { AuthCard } from "@/components/views/auth-views";
 import { ThemeCards } from "@/components/theme-picker";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { Badge, EmptyState, Notice, Spinner } from "@/components/ui/misc";
 
@@ -347,6 +348,14 @@ export function ReposView() {
     mutationFn: (id: string) => api.readRepositoryAgain(workspaceId, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.repos(workspaceId) }),
   });
+  const [removing, setRemoving] = useState<Repository | null>(null);
+  const remove = useMutation({
+    mutationFn: (id: string) => api.removeRepository(workspaceId, id),
+    onSuccess: () => {
+      setRemoving(null);
+      return qc.invalidateQueries({ queryKey: qk.repos(workspaceId) });
+    },
+  });
   const statusTone = { ready: "accent", indexing: "warn", queued: "neutral", failed: "danger" } as const;
 
   return (
@@ -387,6 +396,20 @@ export function ReposView() {
                       </Button>
                     )}
                     <Badge tone={statusTone[r.status]}>{r.status}</Badge>
+                    {isAdmin && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Remove ${r.fullName}`}
+                        title="Remove from Recolly"
+                        onClick={() => {
+                          remove.reset();
+                          setRemoving(r);
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -397,6 +420,16 @@ export function ReposView() {
               {repos?.length ? "Add or remove repositories" : "Connect GitHub"}
             </Button>
           </Card>
+          <Dialog open={!!removing} onClose={() => setRemoving(null)} title="Remove this repository?">
+            <p className="text-sm text-muted">
+              Recolly will forget everything it read from <span className="font-mono text-ink">{removing?.fullName}</span>. Nothing on GitHub changes.
+            </p>
+            {remove.error && <Notice tone="danger">{remove.error.message}</Notice>}
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button variant="danger" loading={remove.isPending} onClick={() => removing && remove.mutate(removing.id)}>Remove</Button>
+            </div>
+          </Dialog>
           <Card title="Never indexed" description="These files are skipped, plus anything in .gitignore. Secrets found in other files are redacted before storage.">
             <p className="font-mono text-xs text-muted">.env* · *.pem · *.key · id_rsa* · lock files · node_modules/ · build output · binaries · files over 1 MB</p>
           </Card>

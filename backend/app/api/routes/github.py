@@ -47,6 +47,11 @@ from app.services.pr_review import (
     review_pr,
 )
 from app.services.providers.base import NoProviderKeyError, ProviderError
+from app.services.repositories import (
+    add_installation_repositories,
+    remove_installation_repositories,
+    remove_repository,
+)
 from app.workers.indexer import enqueue_index
 from app.workers.queue import enqueue_pr_review
 
@@ -147,37 +152,20 @@ async def _link_installation(
                 installation_id,
                 exc_info=True,
             )
-            selected = []
-        for item in selected:
-            github_repo_id = item.get("id")
-            full_name = item.get("full_name")
-            if github_repo_id is None or not full_name:
-                continue
-            duplicate = await session.scalar(
-                select(Repository).where(
-                    Repository.workspace_id == workspace_id,
-                    Repository.github_repo_id == int(github_repo_id),
-                )
-            )
-            if duplicate is not None:
-                if duplicate.status != "indexed":
-                    duplicate.status = "indexing"
-                    repository_ids.append(duplicate.id)
-                continue
-            repository = Repository(
+        else:
+            await remove_installation_repositories(
+                session,
                 workspace_id=workspace_id,
-                github_repo_id=int(github_repo_id),
                 installation_id=installation_id,
-                full_name=str(full_name),
-                default_branch=str(item.get("default_branch") or "main"),
-                status="indexing",
-                ignore_patterns=[],
+                keep={int(item["id"]) for item in selected if item.get("id") is not None},
+            )
+            repository_ids = await add_installation_repositories(
+                session,
+                workspace_id=workspace_id,
+                installation_id=installation_id,
+                selected=selected,
                 created_by=user.id,
             )
-            session.add(repository)
-            await session.flush()
-            session.add(RepositoryWorkspace(repository_id=repository.id, workspace_id=workspace_id))
-            repository_ids.append(repository.id)
 
     await session.commit()
     for repository_id in repository_ids:
@@ -232,6 +220,26 @@ async def read_repository_again(
     await session.commit()
     await enqueue_index(repository.id)
     return RepositoryOut.model_validate(repository)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/repositories/{repository_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def disconnect_repository(
+    repository_id: UUID,
+    ctx: WorkspaceContext = Depends(require_workspace_role("owner", "admin")),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    repository = await session.scalar(
+        select(Repository).where(
+            Repository.id == repository_id, Repository.workspace_id == ctx.workspace_id
+        )
+    )
+    if repository is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="repository not found")
+    await remove_repository(session, repository)
+    await session.commit()
 
 
 async def _repository_for_user(

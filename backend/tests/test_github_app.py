@@ -631,3 +631,108 @@ async def test_admin_can_read_a_repository_again(
         headers=auth_headers(seeded_workspace.member_id),
     )
     assert listed.json()[0]["documents_read"] == 0
+
+
+async def _send_webhook(client, monkeypatch, event: str, payload: dict):
+    monkeypatch.setattr(get_settings(), "github_webhook_secret", "secret")
+    body = json.dumps(payload).encode()
+    signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+    response = await client.post(
+        "/github/webhooks",
+        content=body,
+        headers={"X-GitHub-Event": event, "X-Hub-Signature-256": signature},
+    )
+    assert response.status_code == 202
+
+
+async def _connected_github_ids(session, seeded_workspace) -> set[int]:
+    await session.rollback()
+    await set_request_context(session, workspace_id=seeded_workspace.id)
+    return set(await session.scalars(select(Repository.github_repo_id)))
+
+
+async def test_uninstalling_on_github_removes_repositories_and_their_memory(
+    client, session, seeded_workspace, monkeypatch
+):
+    session.add(GitHubInstallation(workspace_id=seeded_workspace.id, installation_id=42))
+    repository = await _connect_repo(session, seeded_workspace)
+    await _connect_repo(session, seeded_workspace, installation_id=43, repo_id=100)
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", FakeClient)
+    await index_repository(repository.id)
+    assert await _repository_memory(session, seeded_workspace)
+
+    await _send_webhook(
+        client, monkeypatch, "installation", {"action": "deleted", "installation": {"id": 42}}
+    )
+    assert await _connected_github_ids(session, seeded_workspace) == {100}
+    assert not await _repository_memory(session, seeded_workspace)
+    assert not await session.scalar(
+        select(GitHubInstallation).where(GitHubInstallation.installation_id == 42)
+    )
+
+
+async def test_changing_the_picked_repositories_on_github_is_followed(
+    client, session, seeded_workspace, monkeypatch
+):
+    session.add(GitHubInstallation(workspace_id=seeded_workspace.id, installation_id=42))
+    await _connect_repo(session, seeded_workspace, repo_id=99)
+    await _connect_repo(session, seeded_workspace, repo_id=100)
+    queued: list[str] = []
+
+    async def fake_enqueue(repository_id):
+        queued.append(str(repository_id))
+
+    async def fake_repos(installation_id: int):
+        return [
+            {"id": 100, "full_name": "acme/widgets", "default_branch": "main"},
+            {"id": 101, "full_name": "acme/new", "default_branch": "trunk"},
+        ]
+
+    monkeypatch.setattr("app.workers.indexer.enqueue_index", fake_enqueue)
+    monkeypatch.setattr("app.services.github_indexer.list_installation_repositories", fake_repos)
+    await _send_webhook(
+        client,
+        monkeypatch,
+        "installation_repositories",
+        {
+            "action": "added",
+            "installation": {"id": 42},
+            "repositories_added": [{"id": 101, "full_name": "acme/new"}],
+            "repositories_removed": [{"id": 99, "full_name": "acme/widgets"}],
+        },
+    )
+    assert await _connected_github_ids(session, seeded_workspace) == {100, 101}
+    added = await session.scalar(select(Repository).where(Repository.github_repo_id == 101))
+    assert added.default_branch == "trunk"
+    assert queued == [str(added.id)]
+
+
+async def test_installing_again_uses_the_new_installation(session, seeded_workspace):
+    from app.services.repositories import add_installation_repositories
+
+    repository = await _connect_repo(session, seeded_workspace, installation_id=42)
+    await set_request_context(session, workspace_id=seeded_workspace.id)
+    repository.status = "indexed"
+    to_read = await add_installation_repositories(
+        session,
+        workspace_id=seeded_workspace.id,
+        installation_id=77,
+        selected=[{"id": 99, "full_name": "acme/widgets"}],
+        created_by=None,
+    )
+    assert to_read == [repository.id]
+    assert repository.installation_id == 77
+
+
+async def test_admin_can_remove_a_repository(
+    client, session, seeded_workspace, auth_headers
+):
+    repository = await _connect_repo(session, seeded_workspace)
+    path = f"/workspaces/{seeded_workspace.id}/repositories/{repository.id}"
+    member = await client.delete(path, headers=auth_headers(seeded_workspace.member_id))
+    assert member.status_code == 403
+    owner = await client.delete(path, headers=auth_headers(seeded_workspace.owner_id))
+    assert owner.status_code == 204
+    assert await _connected_github_ids(session, seeded_workspace) == set()
+    again = await client.delete(path, headers=auth_headers(seeded_workspace.owner_id))
+    assert again.status_code == 404
