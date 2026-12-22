@@ -64,6 +64,9 @@ class MemberOut(BaseModel):
     user_id: UUID
     role: str
     email: EmailStr | None = None
+    display_name: str | None = None
+    github_login: str | None = None
+    joined_at: datetime | None = None
 
 
 class AddMemberRequest(BaseModel):

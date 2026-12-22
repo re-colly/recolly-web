@@ -89,7 +89,9 @@ async def signup(
 ) -> TokenResponse:
     await _rate_limit_ip(request)
     try:
-        user = await signup_user(session, str(payload.email), payload.password)
+        user = await signup_user(
+            session, str(payload.email), payload.password, payload.display_name
+        )
     except DuplicateEmailError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="email already registered"
@@ -169,10 +171,12 @@ async def me(user: User = Depends(get_current_user)) -> UserOut:
     return UserOut.model_validate(user)
 
 
-@router.get("/github")
-async def github_start(response: Response) -> dict[str, str]:
+@router.get("/github", response_model=None)
+async def github_start(response: Response, redirect: bool = False):
     state = create_oauth_state()
     settings = get_settings()
+    if redirect:
+        response = RedirectResponse(authorize_url(state), status_code=status.HTTP_303_SEE_OTHER)
     response.set_cookie(
         key=GITHUB_STATE_COOKIE,
         value=state,
@@ -182,7 +186,7 @@ async def github_start(response: Response) -> dict[str, str]:
         samesite="lax",
         path="/auth/github",
     )
-    return {"url": authorize_url(state)}
+    return response if redirect else {"url": authorize_url(state)}
 
 
 @router.get("/github/callback")

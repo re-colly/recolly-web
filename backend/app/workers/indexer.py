@@ -17,14 +17,10 @@ async def enqueue_index(repository_id: UUID) -> None:
         asyncio.create_task(index_repository(repository_id))
         return
 
-    from rq import Queue
-
-    from app.core.redis import get_redis
+    from app.workers.queue import enqueue
 
     try:
-        Queue(connection=get_redis()).enqueue(
-            "app.workers.indexer.index_repository_sync", str(repository_id)
-        )
+        await enqueue("app.workers.indexer.index_repository_sync", str(repository_id))
     except Exception:
         logger.exception("failed to enqueue repository indexing")
 

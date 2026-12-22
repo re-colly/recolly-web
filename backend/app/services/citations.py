@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 CITATION_RE = re.compile(r"\[S(\d+)\]")
 
@@ -12,6 +13,10 @@ class Citation:
     source_type: str = ""
     source_id: str = ""
     label: str = ""
+    snippet: str = ""
+    scope_type: str = ""
+    scope_id: str = ""
+    repo_ref: dict[str, Any] | None = None
 
 
 def validate_citations(text: str, allowed: set[str]) -> tuple[str, list[Citation]]:

@@ -146,8 +146,11 @@ export function useRealtimeSync() {
         case "message.updated":
           setAgentError(e.message.id, null);
           qc.setQueryData<Message[]>(qk.messages(e.message.channelId), (l) =>
-            patchById(l, e.message.id, () => e.message),
+            patchById(l, e.message.id, (old) => ({ ...e.message, replyCount: Math.max(old.replyCount, e.message.replyCount) })),
           );
+          break;
+        case "message.reactions":
+          patchAll(e.messageId, (m) => ({ ...m, reactions: e.reactions }));
           break;
         case "message.deleted":
           qc.setQueryData<Message[]>(qk.messages(e.channelId), (l) => l?.filter((m) => m.id !== e.messageId));
@@ -163,8 +166,17 @@ export function useRealtimeSync() {
         }
       }
     });
+    // Catch up on what was missed while the connection was down.
+    let dropped = false;
+    const offStatus = realtime.onStatus((s) => {
+      if (s === "reconnecting") dropped = true;
+      if (s !== "open" || !dropped) return;
+      dropped = false;
+      for (const key of ["messages", "private-messages", "channels", "conversations"]) void qc.invalidateQueries({ queryKey: [key] });
+    });
     return () => {
       off();
+      offStatus();
     };
   }, [qc, setAgentError]);
 }

@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Hash, Lock, Settings2 } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { api, realtime } from "@/lib/api";
+import { api, FEATURES, realtime } from "@/lib/api";
 import { qk, useChannels, useLoadOlder, useMe, useMessages } from "@/lib/queries";
 import type { Channel, Message } from "@/lib/contract";
 import { useUi } from "@/lib/store";
@@ -89,11 +89,11 @@ export function ChannelView() {
         loading={isLoading}
         empty={<EmptyState title={`This is the start of #${channel?.name ?? ""}`} body="Say hello, or mention @agent to ask a question about your team's code and decisions." />}
         onReply={(id) => openPanel({ kind: "thread", channelId, rootId: id })}
-        onRetry={(id) => void api.retryMessage(id)}
+        onRetry={FEATURES.retryAnswer ? (id) => void api.retryMessage(id) : undefined}
         onReact={(id, emoji, mine) => void (mine ? api.removeReaction(id, emoji) : api.addReaction(id, emoji))}
         onEdit={(id, body) => api.editMessage(id, body)}
         onDelete={(id) => api.deleteMessage(id)}
-        onRate={(id, r) => void api.rateMessage(id, r)}
+        onRate={FEATURES.rateAnswer ? (id, r) => void api.rateMessage(id, r) : undefined}
         hasMore={older.hasMore}
         onLoadOlder={older.loadOlder}
       />

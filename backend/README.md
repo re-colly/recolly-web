@@ -128,6 +128,10 @@ proposals run synchronously in the request.
   `RUN_JOBS_INLINE=false`, streaming `message.delta` and `message.completed`
   events into the requesting channel.
 
+- For the web app: `GET /channels/{id}/messages?latest=true` and `?before=<id>` page
+  back from the newest message, `GET /auth/github?redirect=true` goes straight to
+  GitHub, and `POST /private-conversations/{id}/share/preview` shows the redacted text.
+
 ## Tests and gates
 
 Tests require PostgreSQL + pgvector and Redis, and run Alembic migrations against

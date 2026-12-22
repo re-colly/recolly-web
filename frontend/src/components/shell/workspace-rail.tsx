@@ -4,7 +4,7 @@ import { LogOut, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, realtime } from "@/lib/api";
 import { useMe, useWorkspaces } from "@/lib/queries";
 import { cn, initials } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
@@ -53,6 +53,7 @@ export function WorkspaceRail({ activeId }: { activeId: string }) {
         <button
           onClick={async () => {
             await api.logout();
+            realtime.disconnect();
             qc.clear();
             router.replace("/login");
           }}

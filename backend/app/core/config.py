@@ -41,8 +41,8 @@ class Settings(BaseSettings):
     kek_master_key: str = ""
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     groq_base_url: str = "https://api.groq.com/openai/v1"
-    gemini_chat_model: str = "gemini-2.5-flash"
-    groq_chat_model: str = "llama-3.3-70b-versatile"
+    gemini_chat_model: str = "gemini-3.6-flash"
+    groq_chat_model: str = "openai/gpt-oss-120b"
     gemini_embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = 768
     run_jobs_inline: bool = True

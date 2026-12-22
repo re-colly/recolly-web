@@ -50,17 +50,17 @@ NEXT_PUBLIC_API_URL=https://api.example.com
 NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
 ```
 
-The backend must implement `src/lib/contract.ts` (types and routes). Assumptions to confirm with the backend developer:
+`NEXT_PUBLIC_API_URL` is also used at build time, so redeploy after changing it.
 
-- Session is an httpOnly cookie; requests use `credentials: "include"` (so CORS must allow credentials).
-- The socket gets a short-lived token from `GET /ws-token` and connects to `WS_URL?token=...`.
-- Private agent chat replies stream over the same socket events, with the conversation id in `channelId`. The design doc does not define private-chat events yet.
-- Routes marked "added" in `contract.ts` are not in the design doc yet, including reactions, channel join/leave, `PUT /messages/:id/feedback`, `GET /workspaces/:id/keys` and `GET /auth/github?link=1`.
-- Posting in a channel needs membership: the backend should return 403 if a non-member posts.
-- Agent messages carry `keyUsed` (whose key answered) so the UI can show it. Key order: the asker's own key first, then the workspace key.
-- One reaction per person per message: adding a reaction replaces that person's previous one.
-- Mentions are stored in message bodies as `<@userId>` and `<#channelId>`; `@agent` stays plain text. The backend should keep these tokens as they are (and can use them for notifications).
-- Unread counts: `GET /workspaces/:id/channels` returns `unreadCount`; the client increases it live and sends `read.ack` when a channel is open.
+How it connects:
+
+- `src/lib/api/wire.ts` maps the backend's answers to `src/lib/contract.ts`; `events.ts` does the same for live events.
+- Sign-in: the backend returns a 15-minute access token, kept in memory, and an httpOnly refresh cookie. `/auth/*` is proxied through this site (`next.config.ts`) so browsers accept the cookie when the site and the API are on different domains.
+- GitHub sign-in: set the backend's `GITHUB_OAUTH_REDIRECT_URL` to `https://<this site>/auth/github/callback`, and use the same address in the GitHub OAuth app.
+- The backend's `FRONTEND_ORIGIN` must be this site's address (CORS and invite links).
+- The live connection sends the access token as its first message, then `resubscribe` when a channel or private chat is new.
+
+Not in the backend yet, and hidden or simplified here: leaving channels (everyone is in every public channel), retrying and rating answers, linking GitHub to an existing account, and showing whose key answered. Only admins can list workspace keys, so members without their own key see "No API key yet" even when a workspace key will answer.
 
 ## Where things are
 
@@ -77,7 +77,7 @@ src/
     views/                  one file per screen
   lib/
     contract.ts             shared API types (agree these with the backend)
-    api/                    ApiClient interface, http client, mock/real switch
+    api/                    ApiClient interface, real client and its mapping, mock/real switch
     realtime.ts             socket client (real and fake)
     queries.ts              TanStack Query hooks and socket-to-cache sync
     store.ts                UI state: context panel, theme, agent errors

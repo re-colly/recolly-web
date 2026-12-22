@@ -252,6 +252,7 @@ export type ServerEvent =
   | { type: "message.completed"; messageId: Id; body: string; citations: Citation[] }
   | { type: "message.updated"; message: Message }
   | { type: "message.deleted"; messageId: Id; channelId: Id }
+  | { type: "message.reactions"; messageId: Id; reactions: Reaction[] }
   | { type: "agent.error"; messageId: Id; reason: AgentErrorReason; detail: string }
   | { type: "typing"; channelId: Id; userId: Id }; // added
 

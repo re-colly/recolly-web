@@ -168,15 +168,15 @@ async def update_workspace(
 
 async def list_members(
     session: AsyncSession, *, workspace_id: UUID, user_id: UUID
-) -> list[tuple[Membership, str]]:
+) -> list[tuple[Membership, User]]:
     await set_request_context(session, user_id=user_id, workspace_id=workspace_id)
     rows = await session.execute(
-        select(Membership, User.email)
+        select(Membership, User)
         .join(User, User.id == Membership.user_id)
         .where(Membership.workspace_id == workspace_id)
         .order_by(Membership.created_at, Membership.id)
     )
-    return [(membership, email) for membership, email in rows.all()]
+    return [(membership, user) for membership, user in rows.all()]
 
 
 async def delete_workspace(session: AsyncSession, *, workspace_id: UUID, user_id: UUID) -> None:

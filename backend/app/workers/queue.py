@@ -10,6 +10,19 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 
+async def enqueue(function, *args) -> None:
+    """Add a job to RQ, which needs a synchronous Redis client."""
+
+    def run() -> None:
+        from redis import Redis
+        from rq import Queue
+
+        with Redis.from_url(get_settings().redis_url) as connection:
+            Queue(connection=connection).enqueue(function, *args)
+
+    await asyncio.to_thread(run)
+
+
 async def enqueue_agent_job(
     *,
     workspace_id: UUID,
@@ -35,11 +48,7 @@ async def enqueue_agent_job(
     from app.workers.agent import run_agent_job_sync
 
     try:
-        from rq import Queue
-
-        from app.core.redis import get_redis
-
-        Queue(connection=get_redis()).enqueue(
+        await enqueue(
             run_agent_job_sync,
             str(workspace_id),
             scope_type,
@@ -72,11 +81,7 @@ async def enqueue_message_index(
         return
 
     try:
-        from rq import Queue
-
-        from app.core.redis import get_redis
-
-        Queue(connection=get_redis()).enqueue(
+        await enqueue(
             "app.workers.messages.index_message_job_sync",
             str(workspace_id),
             str(channel_id),
@@ -105,11 +110,7 @@ async def enqueue_pr_review(
         return
 
     try:
-        from rq import Queue
-
-        from app.core.redis import get_redis
-
-        Queue(connection=get_redis()).enqueue(
+        await enqueue(
             "app.workers.pr_review.run_pr_review_job_sync",
             str(repository_id),
             int(pr_number),
@@ -136,11 +137,7 @@ async def enqueue_share_index(*, share_id: UUID, shared_by: UUID) -> None:
         return
 
     try:
-        from rq import Queue
-
-        from app.core.redis import get_redis
-
-        Queue(connection=get_redis()).enqueue(
+        await enqueue(
             "app.workers.shares.index_share_job_sync",
             str(share_id),
             str(shared_by),
@@ -164,11 +161,7 @@ async def enqueue_decision_proposal(
         )
         return
     try:
-        from rq import Queue
-
-        from app.core.redis import get_redis
-
-        Queue(connection=get_redis()).enqueue(
+        await enqueue(
             "app.workers.decisions.run_decision_proposal_job_sync",
             str(workspace_id),
             str(channel_id),
@@ -198,11 +191,7 @@ async def enqueue_decision_index(
         asyncio.create_task(_run_inline())
         return
     try:
-        from rq import Queue
-
-        from app.core.redis import get_redis
-
-        Queue(connection=get_redis()).enqueue(
+        await enqueue(
             "app.workers.decisions.index_decision_job_sync",
             str(workspace_id),
             str(channel_id),

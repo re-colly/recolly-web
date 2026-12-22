@@ -78,7 +78,10 @@ async def list_messages(
     after: UUID | None,
     limit: int,
     thread_root_id: UUID | None = None,
+    before: UUID | None = None,
+    latest: bool = False,
 ) -> list[Message]:
+    """Messages oldest first. ``before`` or ``latest`` pages back from the newest."""
     await set_request_context(session, workspace_id=channel.workspace_id)
     conditions = [Message.channel_id == channel.id, Message.deleted_at.is_(None)]
     if thread_root_id is not None:
@@ -95,11 +98,32 @@ async def list_messages(
                 and_(Message.created_at == cursor.created_at, Message.id > cursor.id),
             )
         )
+    size = min(max(limit, 1), 50)
+    if before is not None:
+        cursor = await session.scalar(
+            select(Message).where(Message.id == before, Message.channel_id == channel.id)
+        )
+        if cursor is None:
+            raise MessageError(404, "cursor not found")
+        conditions.append(
+            or_(
+                Message.created_at < cursor.created_at,
+                and_(Message.created_at == cursor.created_at, Message.id < cursor.id),
+            )
+        )
+    if before is not None or latest:
+        newest = await session.execute(
+            select(Message)
+            .where(*conditions)
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(size)
+        )
+        return list(reversed(newest.scalars().all()))
     rows = await session.execute(
         select(Message)
         .where(*conditions)
         .order_by(Message.created_at, Message.id)
-        .limit(min(max(limit, 1), 50))
+        .limit(size)
     )
     return list(rows.scalars().all())
 

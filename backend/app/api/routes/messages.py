@@ -101,6 +101,8 @@ async def create(
 async def index(
     channel_id: UUID,
     after: UUID | None = Query(default=None),
+    before: UUID | None = Query(default=None),
+    latest: bool = Query(default=False),
     thread_root_id: UUID | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=50),
     user: User = Depends(get_current_user),
@@ -114,6 +116,8 @@ async def index(
             after=after,
             limit=limit,
             thread_root_id=thread_root_id,
+            before=before,
+            latest=latest,
         )
     except (ChannelError, MessageError) as exc:
         raise _error(exc) from None

@@ -356,6 +356,10 @@ async def run_agent_job(job: AgentJob) -> None:
                     continue
                 citation.source_type = hit.source_type
                 citation.source_id = str(hit.source_id)
+                citation.snippet = hit.content[:300]
+                citation.scope_type = hit.scope_type
+                citation.scope_id = str(hit.scope_id)
+                citation.repo_ref = hit.repo_ref
                 citation.label = hit.repo_ref.get("path") if hit.repo_ref else hit.source_type
             agent_message.body = cleaned
             agent_message.status = "complete"

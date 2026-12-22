@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, FEATURES } from "@/lib/api";
 import type { Channel } from "@/lib/contract";
 import { qk } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
@@ -54,7 +54,7 @@ export function ChannelSettingsDialog({ channel, open, onClose }: { channel: Cha
         </Field>
         <div className="flex items-center justify-between gap-2 pt-2">
           <div className="flex gap-1">
-            {channel.isMember && (
+            {FEATURES.leaveChannel && channel.isMember && (
               <Button type="button" variant="ghost" loading={leave.isPending} onClick={() => leave.mutate()}>
                 Leave
               </Button>

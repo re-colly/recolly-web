@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, FEATURES } from "@/lib/api";
 import type { Citation } from "@/lib/contract";
 import { useMe, useMessages } from "@/lib/queries";
 import { useUi } from "@/lib/store";
@@ -76,7 +76,7 @@ function ThreadView({ channelId, rootId }: { channelId: string; rootId: string }
           <MessageItem
             key={m.id}
             m={fromMessage(m, me)}
-            onRetry={() => void api.retryMessage(m.id)}
+            onRetry={FEATURES.retryAnswer ? () => void api.retryMessage(m.id) : undefined}
             onReact={(e, mine) => void (mine ? api.removeReaction(m.id, e) : api.addReaction(m.id, e))}
             onEdit={(b) => api.editMessage(m.id, b)}
             onDelete={() => api.deleteMessage(m.id)}

@@ -28,12 +28,15 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
-async def signup_user(session: AsyncSession, email: str, password: str) -> User:
+async def signup_user(
+    session: AsyncSession, email: str, password: str, display_name: str | None = None
+) -> User:
     normalized = normalize_email(email)
     existing = await session.scalar(select(User).where(User.email == normalized))
     if existing is not None:
         raise DuplicateEmailError
-    user = User(email=normalized, password_hash=hash_password(password))
+    name = (display_name or "").strip() or None
+    user = User(email=normalized, password_hash=hash_password(password), display_name=name)
     session.add(user)
     await session.flush()
     return user
@@ -73,6 +76,7 @@ async def upsert_github_user(session: AsyncSession, github: dict) -> User:
             raise ValueError("GitHub account has no verified email")
         user = User(
             email=normalize_email(str(email)),
+            display_name=(str(github.get("name") or "").strip() or login or "")[:80] or None,
             github_user_id=github_user_id,
             github_login=login,
         )

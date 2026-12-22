@@ -5,7 +5,7 @@ import { ArrowLeft, Copy, FolderGit2, KeyRound, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { api, ApiRequestError, USE_MOCKS } from "@/lib/api";
+import { api, ApiRequestError, FEATURES, USE_MOCKS } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import type { AddKeyBody, KeyTier, Provider, ProviderKey, Role } from "@/lib/contract";
 import { qk, useMe, useMembers, useMyKeys, useRepos, useWorkspace, useWorkspaceKeys } from "@/lib/queries";
@@ -200,6 +200,10 @@ export function AccountView() {
         {me?.githubLogin ? (
           <p className="flex items-center gap-2 text-sm">
             <Badge tone="accent">Linked</Badge> Signed in to GitHub as <b>@{me.githubLogin}</b>
+          </p>
+        ) : !FEATURES.linkGithub ? (
+          <p className="text-sm text-muted">
+            To link it, log out and choose Continue with GitHub, using a GitHub account with the same verified email.
           </p>
         ) : (
           <Button onClick={() => link.mutate()} loading={link.isPending}>
