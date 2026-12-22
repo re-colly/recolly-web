@@ -56,6 +56,7 @@ async def generate_with_fallback(
             try:
                 async for delta in provider.generate(messages, stream=stream):
                     started = True
+                    delta.key_owner = getattr(key, "owner_type", "")
                     yield delta
                 return
             except ProviderError as exc:

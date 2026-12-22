@@ -5,15 +5,17 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import set_request_context
 from app.core.security import hash_token, utcnow
+from app.models.channel import ChannelMember
 from app.models.invite import Invite
 from app.models.membership import Membership
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.services.channels import join_default_channel
 
 DEFAULT_WORKSPACE_SETTINGS: dict[str, Any] = {
     "allowed_providers": ["gemini", "groq"],
@@ -111,6 +113,7 @@ async def accept_invite(session: AsyncSession, *, raw_token: str, user: User) ->
     session.add(membership)
     invite.used_at = utcnow()
     await session.flush()
+    await join_default_channel(session, workspace_id=invite.workspace_id, user_id=user.id)
     return membership
 
 
@@ -168,15 +171,15 @@ async def update_workspace(
 
 async def list_members(
     session: AsyncSession, *, workspace_id: UUID, user_id: UUID
-) -> list[tuple[Membership, str]]:
+) -> list[tuple[Membership, User]]:
     await set_request_context(session, user_id=user_id, workspace_id=workspace_id)
     rows = await session.execute(
-        select(Membership, User.email)
+        select(Membership, User)
         .join(User, User.id == Membership.user_id)
         .where(Membership.workspace_id == workspace_id)
         .order_by(Membership.created_at, Membership.id)
     )
-    return [(membership, email) for membership, email in rows.all()]
+    return [(membership, user) for membership, user in rows.all()]
 
 
 async def delete_workspace(session: AsyncSession, *, workspace_id: UUID, user_id: UUID) -> None:
@@ -216,5 +219,10 @@ async def remove_member(
             raise InviteError(409, "cannot remove the last owner")
         if actor_role != "owner":
             raise InviteError(403, "only the owner can remove an owner")
+    await session.execute(
+        delete(ChannelMember).where(
+            ChannelMember.workspace_id == workspace_id, ChannelMember.user_id == target_user_id
+        )
+    )
     await session.delete(target)
     await session.flush()

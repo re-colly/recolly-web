@@ -3,6 +3,7 @@ from __future__ import annotations
 import secrets
 import time
 from typing import Any
+from uuid import UUID
 
 import httpx
 import jwt
@@ -12,7 +13,7 @@ from app.core.config import get_settings
 GITHUB_OAUTH_PURPOSE = "github_oauth"
 
 
-def create_oauth_state() -> str:
+def create_oauth_state(link_user_id: UUID | None = None) -> str:
     now = int(time.time())
     return jwt.encode(
         {
@@ -20,16 +21,20 @@ def create_oauth_state() -> str:
             "nonce": secrets.token_urlsafe(16),
             "iat": now,
             "exp": now + 600,
+            **({"link_user_id": str(link_user_id)} if link_user_id else {}),
         },
         get_settings().jwt_secret,
         algorithm="HS256",
     )
 
 
-def decode_oauth_state(state: str) -> None:
+def decode_oauth_state(state: str) -> UUID | None:
+    """Return the account to link GitHub to, or None for a normal sign-in."""
     payload = jwt.decode(state, get_settings().jwt_secret, algorithms=["HS256"])
     if payload.get("purpose") != GITHUB_OAUTH_PURPOSE:
         raise jwt.InvalidTokenError("wrong state purpose")
+    link_user_id = payload.get("link_user_id")
+    return UUID(link_user_id) if link_user_id else None
 
 
 def authorize_url(state: str) -> str:

@@ -178,6 +178,7 @@ export function KeysView() {
 export function AccountView() {
   const { data: me } = useMe();
   const qc = useQueryClient();
+  const githubResult = useSearchParams().get("github");
   const link = useMutation({ mutationFn: () => api.linkGithubAccount(), onSuccess: (u) => qc.setQueryData(qk.me, u) });
   return (
     <StandaloneSettings title="Account">
@@ -197,6 +198,10 @@ export function AccountView() {
         title="GitHub account"
         description="Link your GitHub account to sign in with it and to show your name on commits and pull requests the agent cites. This is separate from connecting a workspace's repositories, which an admin does under GitHub in the workspace."
       >
+        {githubResult === "taken" && (
+          <Notice tone="danger" className="mb-3">That GitHub account is already linked to another Recolly account.</Notice>
+        )}
+        {link.error && <Notice tone="danger" className="mb-3">{link.error.message}</Notice>}
         {me?.githubLogin ? (
           <p className="flex items-center gap-2 text-sm">
             <Badge tone="accent">Linked</Badge> Signed in to GitHub as <b>@{me.githubLogin}</b>
@@ -525,7 +530,7 @@ export function WorkspaceKeysView() {
                 <p className="text-xs font-semibold tracking-wider text-muted">IF YOU HAVE NONE, OR IT HITS A LIMIT</p>
                 <p className="mt-1 font-medium">The {ws?.name ?? "workspace"} key</p>
                 <p className="mt-1 text-sm text-muted">
-                  {teamKey ? `${name[teamKey.provider]} ••••${teamKey.last4}, set by an admin` : "Not set"}
+                  {teamKey ? `${name[teamKey.provider]}${teamKey.last4 && ` ••••${teamKey.last4}`}, set by an admin` : "Not set"}
                 </p>
               </li>
             </ol>

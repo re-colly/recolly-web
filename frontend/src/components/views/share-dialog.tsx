@@ -134,7 +134,7 @@ export function ShareDialog({
             <span className="text-sm font-medium">Share with</span>
             <select value={target} onChange={(e) => setTarget(e.target.value)} className="h-10 w-full rounded-lg border border-line bg-canvas px-3 text-sm">
               <option value="">Choose a channel or the workspace</option>
-              {channels?.filter((c) => !c.archivedAt).map((c) => (
+              {channels?.filter((c) => !c.archivedAt && c.isMember).map((c) => (
                 <option key={c.id} value={c.id}>
                   #{c.name}
                   {c.visibility === "restricted" ? " (restricted)" : ""}

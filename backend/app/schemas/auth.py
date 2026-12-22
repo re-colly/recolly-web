@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 class SignupRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=200)
+    display_name: str | None = Field(default=None, max_length=80)
 
 
 class LoginRequest(BaseModel):
@@ -20,6 +21,7 @@ class UserOut(BaseModel):
 
     id: UUID
     email: EmailStr
+    display_name: str | None = None
     github_login: str | None = None
 
 

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+import httpx
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +16,7 @@ from app.models.memory import MemoryItem
 from app.services.channels import visible_channel_ids
 from app.services.chunking import MemoryChunk
 from app.services.embeddings import embed_texts
-from app.services.providers.base import LLMProvider, NoProviderKeyError
+from app.services.providers.base import LLMProvider, NoProviderKeyError, ProviderError
 from app.services.traceability import extract_repo_ref
 
 
@@ -134,7 +135,8 @@ async def search_memory(
                 provider=provider,
             )
             query_embedding = vectors[0]
-        except NoProviderKeyError:
+        except (NoProviderKeyError, ProviderError, httpx.HTTPError):
+            # Keyword search still works without an embedding.
             query_embedding = None
 
     if query_embedding is not None:

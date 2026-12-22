@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,12 +30,15 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
-async def signup_user(session: AsyncSession, email: str, password: str) -> User:
+async def signup_user(
+    session: AsyncSession, email: str, password: str, display_name: str | None = None
+) -> User:
     normalized = normalize_email(email)
     existing = await session.scalar(select(User).where(User.email == normalized))
     if existing is not None:
         raise DuplicateEmailError
-    user = User(email=normalized, password_hash=hash_password(password))
+    name = (display_name or "").strip() or None
+    user = User(email=normalized, password_hash=hash_password(password), display_name=name)
     session.add(user)
     await session.flush()
     return user
@@ -73,6 +78,7 @@ async def upsert_github_user(session: AsyncSession, github: dict) -> User:
             raise ValueError("GitHub account has no verified email")
         user = User(
             email=normalize_email(str(email)),
+            display_name=(str(github.get("name") or "").strip() or login or "")[:80] or None,
             github_user_id=github_user_id,
             github_login=login,
         )
@@ -83,6 +89,21 @@ async def upsert_github_user(session: AsyncSession, github: dict) -> User:
         user.github_login = login
         await session.flush()
     return user
+
+
+async def link_github_user(session: AsyncSession, user_id: UUID, github: dict) -> bool:
+    """Link GitHub to an account. False if that GitHub account belongs to someone else."""
+    github_user_id = str(github["id"])
+    owner = await session.scalar(select(User).where(User.github_user_id == github_user_id))
+    if owner is not None and owner.id != user_id:
+        return False
+    user = await session.get(User, user_id)
+    if user is None:
+        raise ValueError("account not found")
+    user.github_user_id = github_user_id
+    user.github_login = github.get("login")
+    await session.flush()
+    return True
 
 
 async def rotate_refresh_token(session: AsyncSession, raw_token: str) -> tuple[User, str]:

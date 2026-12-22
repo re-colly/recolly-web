@@ -141,13 +141,16 @@ export function useRealtimeSync() {
           patchAll(e.messageId, (m) => ({ ...m, body: m.body + e.chunk, status: "streaming" }));
           break;
         case "message.completed":
-          patchAll(e.messageId, (m) => ({ ...m, body: e.body, citations: e.citations, status: "complete" }));
+          patchAll(e.messageId, (m) => ({ ...m, body: e.body, citations: e.citations, status: "complete", ...(e.keyUsed && { keyUsed: e.keyUsed }) }));
           break;
         case "message.updated":
           setAgentError(e.message.id, null);
           qc.setQueryData<Message[]>(qk.messages(e.message.channelId), (l) =>
-            patchById(l, e.message.id, () => e.message),
+            patchById(l, e.message.id, (old) => ({ ...e.message, replyCount: Math.max(old.replyCount, e.message.replyCount), myFeedback: e.message.myFeedback === undefined ? old.myFeedback : e.message.myFeedback })),
           );
+          break;
+        case "message.reactions":
+          patchAll(e.messageId, (m) => ({ ...m, reactions: e.reactions }));
           break;
         case "message.deleted":
           qc.setQueryData<Message[]>(qk.messages(e.channelId), (l) => l?.filter((m) => m.id !== e.messageId));
@@ -163,10 +166,38 @@ export function useRealtimeSync() {
         }
       }
     });
+    // Catch up on what was missed while the connection was down.
+    let dropped = false;
+    const offStatus = realtime.onStatus((s) => {
+      if (s === "reconnecting") dropped = true;
+      if (s !== "open" || !dropped) return;
+      dropped = false;
+      for (const key of ["messages", "private-messages", "channels", "conversations"]) void qc.invalidateQueries({ queryKey: [key] });
+    });
     return () => {
       off();
+      offStatus();
     };
   }, [qc, setAgentError]);
+}
+
+/** Retry and rate buttons on agent answers in a channel. */
+export function useAnswerActions(ch: Id) {
+  const qc = useQueryClient();
+  const setAgentError = useUi((s) => s.setAgentError);
+  const patch = (id: Id, fn: (m: Message) => Message) => qc.setQueryData<Message[]>(qk.messages(ch), (l) => patchById(l, id, fn));
+  return {
+    retry: (id: Id) =>
+      api.retryMessage(id).then(
+        () => undefined, // the live update shows the new answer
+        (e: Error) => setAgentError(id, { reason: "provider_error", detail: e.message }),
+      ),
+    rate: (id: Id, rating: "up" | "down" | null) =>
+      api.rateMessage(id, rating).then(
+        () => patch(id, (m) => ({ ...m, myFeedback: rating })),
+        (e: Error) => console.error("Could not save the rating", e),
+      ),
+  };
 }
 
 export function useRealtimeStatus(): RealtimeStatus {

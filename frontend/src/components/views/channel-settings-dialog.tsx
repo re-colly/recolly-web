@@ -9,6 +9,7 @@ import { qk } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/misc";
 
 export function ChannelSettingsDialog({ channel, open, onClose }: { channel: Channel; open: boolean; onClose: () => void }) {
   const [name, setName] = useState(channel.name);
@@ -32,6 +33,7 @@ export function ChannelSettingsDialog({ channel, open, onClose }: { channel: Cha
   });
   return (
     <Dialog open={open} onClose={onClose} title={`#${channel.name} settings`}>
+      {(update.error ?? leave.error) && <Notice tone="danger" className="mb-4">{(update.error ?? leave.error)!.message}</Notice>}
       <form
         className="space-y-4"
         onSubmit={(e) => {

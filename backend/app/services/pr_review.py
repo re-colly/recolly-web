@@ -13,7 +13,7 @@ from app.models.memory import MemoryItem
 from app.models.message import Message
 from app.models.repository import Repository, RepositoryWorkspace
 from app.services.agent import _load_keys
-from app.services.channels import assert_channel_access
+from app.services.channels import assert_channel_access, require_channel_member
 from app.services.citations import Citation, validate_citations
 from app.services.github_indexer import GitHubClient
 from app.services.memory import MemoryHit
@@ -142,6 +142,7 @@ async def prepare_review_message(
     if repository is None:
         raise LookupError("repository not found")
     channel = await assert_channel_access(session, channel_id, asker_id)
+    await require_channel_member(session, channel, asker_id)
     if channel.workspace_id != repository.workspace_id:
         raise LookupError("channel belongs to another workspace")
     message = Message(
@@ -178,6 +179,7 @@ async def review_pr(
         if repository is None:
             raise LookupError("repository not found")
         channel = await assert_channel_access(session, channel_id, asker_id)
+        await require_channel_member(session, channel, asker_id)
         if channel.workspace_id != repository.workspace_id:
             raise LookupError("channel belongs to another workspace")
 

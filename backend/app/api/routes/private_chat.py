@@ -17,6 +17,8 @@ from app.schemas.private_chat import (
     PrivateMessageOut,
     ShareCreate,
     ShareOut,
+    SharePreviewCreate,
+    SharePreviewMessage,
 )
 from app.services.channels import ChannelError
 from app.services.events import publish_event
@@ -30,6 +32,7 @@ from app.services.private_chat import (
     post_message,
 )
 from app.services.providers.base import NoProviderKeyError
+from app.services.redaction import redact_secrets
 from app.services.shares import ShareError, share_conversation, unshare
 from app.services.workspaces import workspace_settings
 from app.workers.queue import enqueue_agent_job, enqueue_share_index
@@ -175,6 +178,36 @@ async def send(
         asker_id=user.id,
     )
     return PrivateMessageOut.model_validate(message)
+
+
+@router.post(
+    "/private-conversations/{conversation_id}/share/preview",
+    response_model=list[SharePreviewMessage],
+)
+async def share_preview(
+    conversation_id: UUID,
+    payload: SharePreviewCreate,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[SharePreviewMessage]:
+    """Show what sharing would copy, after redaction. Nothing is saved."""
+    try:
+        await get_conversation(session, conversation_id=conversation_id, user_id=user.id)
+        rows = await list_messages(session, conversation_id=conversation_id)
+    except PrivateChatError as exc:
+        raise _error(exc) from None
+    wanted = set(payload.message_ids)
+    selected = [row for row in rows if row.id in wanted]
+    if len(selected) != len(wanted):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="one or more messages were not found"
+        )
+    # Bodies are redacted when saved as well, so count every marker.
+    bodies = [(row.id, redact_secrets(row.body).text) for row in selected]
+    return [
+        SharePreviewMessage(id=row_id, body=body, redactions=body.count("[REDACTED:"))
+        for row_id, body in bodies
+    ]
 
 
 @router.post(

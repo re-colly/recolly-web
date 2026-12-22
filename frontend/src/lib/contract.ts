@@ -249,9 +249,10 @@ export type AgentErrorReason = "rate_limited" | "no_key" | "key_invalid" | "prov
 export type ServerEvent =
   | { type: "message.created"; message: Message }
   | { type: "message.delta"; messageId: Id; chunk: string }
-  | { type: "message.completed"; messageId: Id; body: string; citations: Citation[] }
+  | { type: "message.completed"; messageId: Id; body: string; citations: Citation[]; keyUsed?: KeyUsed | null }
   | { type: "message.updated"; message: Message }
   | { type: "message.deleted"; messageId: Id; channelId: Id }
+  | { type: "message.reactions"; messageId: Id; reactions: Reaction[] }
   | { type: "agent.error"; messageId: Id; reason: AgentErrorReason; detail: string }
   | { type: "typing"; channelId: Id; userId: Id }; // added
 

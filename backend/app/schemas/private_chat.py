@@ -43,6 +43,16 @@ class ShareCreate(BaseModel):
     target_scope_id: UUID | None = None
 
 
+class SharePreviewCreate(BaseModel):
+    message_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
+class SharePreviewMessage(BaseModel):
+    id: UUID
+    body: str
+    redactions: int
+
+
 class ShareOut(BaseModel):
     id: UUID
     source_conversation_id: UUID

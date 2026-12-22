@@ -34,6 +34,7 @@ class AgentJob:
     scope_id: UUID
     message_id: UUID
     asker_id: UUID
+    reply_id: UUID | None = None  # a failed answer to fill in again
 
 
 async def _load_keys(
@@ -138,6 +139,7 @@ def _message_event(message: Message | PrivateMessage) -> dict:
         "body": message.body,
         "citations": message.citations,
         "status": message.status,
+        "key_used": getattr(message, "key_used", None),
         "created_at": message.created_at,
     }
 
@@ -179,6 +181,18 @@ async def _fail(
 async def _create_agent_message(
     session: AsyncSession, job: AgentJob, *, thread_root_id: UUID | None = None
 ) -> Message | PrivateMessage:
+    if job.reply_id is not None:
+        reply = await session.scalar(
+            select(Message).where(
+                Message.id == job.reply_id,
+                Message.channel_id == job.scope_id,
+                Message.status == "streaming",
+                Message.deleted_at.is_(None),
+            )
+        )
+        if reply is None:
+            raise LookupError("answer to retry not found")
+        return reply
     if job.scope_type == "channel":
         message = Message(
             workspace_id=job.workspace_id,
@@ -190,6 +204,7 @@ async def _create_agent_message(
             body="",
             citations=[],
             status="streaming",
+            trigger_message_id=job.message_id,
         )
     else:
         conversation = await session.scalar(
@@ -253,6 +268,7 @@ async def run_agent_job(job: AgentJob) -> None:
                 else None
             )
 
+            started_event = "message.updated" if job.reply_id else "message.created"
             increment("agent_requests_total")
             keys = await _load_keys(session, job.workspace_id, job.asker_id)
             if not keys:
@@ -263,7 +279,7 @@ async def run_agent_job(job: AgentJob) -> None:
                 await _emit(
                     session,
                     job,
-                    {"type": "message.created", "message": _message_event(agent_message)},
+                    {"type": started_event, "message": _message_event(agent_message)},
                 )
                 await _fail(
                     session,
@@ -299,6 +315,8 @@ async def run_agent_job(job: AgentJob) -> None:
                 )
             except NoProviderKeyError:
                 hits = []
+            # The question itself is indexed too, but it is not a source.
+            hits = [hit for hit in hits if hit.source_id != trigger.id]
             if job.scope_type == "private":
                 hits = [hit for hit in hits if hit.scope_type != "channel"]
 
@@ -307,11 +325,12 @@ async def run_agent_job(job: AgentJob) -> None:
             await session.commit()
             await set_request_context(session, user_id=job.asker_id, workspace_id=job.workspace_id)
             await _emit(
-                session, job, {"type": "message.created", "message": _message_event(agent_message)}
+                session, job, {"type": started_event, "message": _message_event(agent_message)}
             )
 
             text = ""
             provider_name = keys[0].provider
+            key_owner = ""
             stream_started = time.perf_counter()
             first_delta_at: float | None = None
             try:
@@ -324,6 +343,7 @@ async def run_agent_job(job: AgentJob) -> None:
                         )
                     text += delta.text
                     provider_name = delta.provider
+                    key_owner = delta.key_owner
                     await _emit(
                         session,
                         job,
@@ -356,10 +376,16 @@ async def run_agent_job(job: AgentJob) -> None:
                     continue
                 citation.source_type = hit.source_type
                 citation.source_id = str(hit.source_id)
+                citation.snippet = hit.content[:300]
+                citation.scope_type = hit.scope_type
+                citation.scope_id = str(hit.scope_id)
+                citation.repo_ref = hit.repo_ref
                 citation.label = hit.repo_ref.get("path") if hit.repo_ref else hit.source_type
             agent_message.body = cleaned
             agent_message.status = "complete"
             agent_message.citations = [asdict(citation) for citation in citations]
+            if isinstance(agent_message, Message) and key_owner:
+                agent_message.key_used = {"owner": key_owner, "provider": provider_name}
             usage = UsageRecord(
                 workspace_id=job.workspace_id,
                 user_id=job.asker_id,

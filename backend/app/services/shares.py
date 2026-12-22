@@ -10,7 +10,7 @@ from app.models.channel import Channel
 from app.models.membership import Membership
 from app.models.memory import MemoryItem
 from app.models.message import Message, PrivateConversation, PrivateMessage, Share
-from app.services.channels import ChannelError, assert_channel_access
+from app.services.channels import ChannelError, assert_channel_access, require_channel_member
 from app.services.chunking import MemoryChunk
 from app.services.memory import index_memory
 from app.services.providers.base import LLMProvider
@@ -51,6 +51,7 @@ async def share_conversation(
     if target_scope_type == "channel":
         try:
             channel = await assert_channel_access(session, target_scope_id, shared_by)
+            await require_channel_member(session, channel, shared_by)
         except ChannelError as exc:
             raise ShareError(exc.status_code, exc.detail) from None
         if channel.workspace_id != conversation.workspace_id:

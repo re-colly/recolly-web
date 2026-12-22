@@ -137,8 +137,15 @@ async def members(
 ) -> list[MemberOut]:
     rows = await list_members(session, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     return [
-        MemberOut(user_id=membership.user_id, role=membership.role, email=email)
-        for membership, email in rows
+        MemberOut(
+            user_id=membership.user_id,
+            role=membership.role,
+            email=user.email,
+            display_name=user.display_name,
+            github_login=user.github_login,
+            joined_at=membership.created_at,
+        )
+        for membership, user in rows
     ]
 
 

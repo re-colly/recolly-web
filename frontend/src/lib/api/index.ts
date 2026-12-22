@@ -1,7 +1,9 @@
 import { FakeRealtime, SocketRealtime, type RealtimeClient } from "@/lib/realtime";
 import { createMockApi } from "@/mocks/mock-api";
 import type { ApiClient } from "./client";
-import { getSocketToken, httpApi } from "./http";
+import { readFrame } from "./events";
+import { httpApi } from "./http";
+import { getSocketToken } from "./session";
 
 /**
  * Switch between the in-memory mock backend and the real one.
@@ -20,6 +22,7 @@ if (USE_MOCKS) {
   realtimeInstance = new SocketRealtime(
     process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/ws",
     getSocketToken,
+    readFrame,
   );
   apiInstance = httpApi;
 }

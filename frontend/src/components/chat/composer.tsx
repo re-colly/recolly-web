@@ -24,7 +24,7 @@ export function KeyLine({ agentAlways }: { agentAlways?: boolean }) {
     return (
       <p className={cn("flex items-center gap-1.5 text-xs", wsKey.tier === "free" ? "text-warn" : "text-muted")}>
         <KeyRound size={12} />
-        {prefix} the workspace {providerName[wsKey.provider]} key ••••{wsKey.last4}
+        {prefix} the workspace {providerName[wsKey.provider]} key{wsKey.last4 && ` ••••${wsKey.last4}`}
         {wsKey.tier === "free" && " (free tier)"}
       </p>
     );

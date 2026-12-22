@@ -65,34 +65,78 @@ export class FakeRealtime implements RealtimeClient {
 }
 
 /**
- * Real WebSocket client with reconnect and backoff.
- * Verify with the backend: the URL, and how the short-lived token is obtained
- * (open question in the spec). Here it calls GET /ws-token and appends ?token=.
+ * Which channels and private chats the server sends us events for. It fixes the
+ * list when we connect, so new ones have to be asked for.
  */
+class Subscriptions {
+  private ids = new Set<string>();
+  private waiting = new Set<() => void>();
+  resubscribe: () => boolean = () => false;
+
+  set(ids: string[]) {
+    this.ids = new Set(ids);
+    this.waiting.forEach((done) => done());
+    this.waiting.clear();
+  }
+  /** Resolves once events for these ids are on, or after 2 seconds. */
+  async ensure(ids: string[]): Promise<void> {
+    if (ids.every((id) => this.ids.has(id)) || !this.resubscribe()) return;
+    await new Promise<void>((resolve) => {
+      this.waiting.add(resolve);
+      setTimeout(resolve, 2000);
+    });
+  }
+}
+export const realtimeSubscriptions = new Subscriptions();
+
+/** Turns a frame from the server into the app's event, or null to ignore it. */
+export type FrameReader = (frame: { type: string }) => Promise<ServerEvent | null>;
+
+const toFrame = (e: ClientEvent) =>
+  e.type === "typing"
+    ? { type: "typing", channel_id: e.channelId }
+    : { type: "read.ack", channel_id: e.channelId, last_read_id: e.lastReadId };
+
+/** Real WebSocket client with reconnect and backoff. The first frame carries the access token. */
 export class SocketRealtime implements RealtimeClient {
   private ws: WebSocket | null = null;
   private events = new Emitter<ServerEvent>();
   private statuses = new Emitter<RealtimeStatus>();
   private current: RealtimeStatus = "closed";
   private attempts = 0;
-  private stopped = false;
+  private stopped = true;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Frames are read one after the other, so events keep their order. */
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(
     private wsUrl: string,
     private getToken: () => Promise<string>,
-  ) {}
+    private readFrame: FrameReader,
+  ) {
+    realtimeSubscriptions.resubscribe = () => {
+      if (this.current !== "open") return false;
+      this.ws?.send(JSON.stringify({ type: "resubscribe" }));
+      return true;
+    };
+  }
 
   connect() {
+    if (!this.stopped) return;
     this.stopped = false;
+    this.attempts = 0;
     void this.open();
   }
   disconnect() {
     this.stopped = true;
+    clearTimeout(this.timer);
     this.ws?.close();
+    this.ws = null;
+    realtimeSubscriptions.set([]);
     this.setStatus("closed");
   }
   send(event: ClientEvent) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(event));
+    if (this.current === "open") this.ws?.send(JSON.stringify(toFrame(event)));
   }
   onEvent(listener: (event: ServerEvent) => void) {
     return this.events.on(listener);
@@ -108,23 +152,40 @@ export class SocketRealtime implements RealtimeClient {
     this.setStatus(this.attempts === 0 ? "connecting" : "reconnecting");
     try {
       const token = await this.getToken();
-      const ws = new WebSocket(`${this.wsUrl}?token=${encodeURIComponent(token)}`);
+      if (this.stopped) return;
+      const ws = new WebSocket(this.wsUrl);
       this.ws = ws;
-      ws.onopen = () => {
-        this.attempts = 0;
-        this.setStatus("open");
-      };
+      ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token }));
       ws.onmessage = (e) => {
-        try {
-          this.events.emit(JSON.parse(String(e.data)) as ServerEvent);
-        } catch {
-          // ignore malformed frames
-        }
+        if (this.ws === ws) this.receive(String(e.data));
       };
-      ws.onclose = () => this.scheduleReconnect();
+      ws.onclose = () => {
+        if (this.ws === ws) this.scheduleReconnect();
+      };
     } catch {
       this.scheduleReconnect();
     }
+  }
+
+  private receive(data: string) {
+    let frame: { type: string; channels?: string[]; private_conversations?: string[] };
+    try {
+      frame = JSON.parse(data);
+    } catch {
+      return; // ignore malformed frames
+    }
+    if (frame.type === "ready") {
+      this.attempts = 0;
+      this.setStatus("open");
+      realtimeSubscriptions.set([...(frame.channels ?? []), ...(frame.private_conversations ?? [])]);
+      return;
+    }
+    this.queue = this.queue
+      .then(() => this.readFrame(frame))
+      .then((event) => {
+        if (event) this.events.emit(event);
+      })
+      .catch((e) => console.error("Could not read a live update", e));
   }
 
   private scheduleReconnect() {
@@ -132,10 +193,11 @@ export class SocketRealtime implements RealtimeClient {
     this.setStatus("reconnecting");
     const delay = Math.min(30_000, 500 * 2 ** this.attempts) * (0.5 + Math.random() / 2);
     this.attempts += 1;
-    setTimeout(() => void this.open(), delay);
+    this.timer = setTimeout(() => void this.open(), delay);
   }
 
   private setStatus(s: RealtimeStatus) {
+    if (s === this.current) return;
     this.current = s;
     this.statuses.emit(s);
   }

@@ -27,22 +27,24 @@ router = APIRouter()
 CLOSE_UNAUTHORIZED = 4401
 
 
-async def _load_subscriptions(session, user: User) -> tuple[set[UUID], set[UUID], set[str]]:
-    await set_request_context(session, user_id=user.id)
+async def _load_subscriptions(
+    session, user_id: UUID
+) -> tuple[set[UUID], set[UUID], set[str]]:
+    await set_request_context(session, user_id=user_id)
     conversations = await session.execute(
-        select(PrivateConversation.id).where(PrivateConversation.user_id == user.id)
+        select(PrivateConversation.id).where(PrivateConversation.user_id == user_id)
     )
     private_ids = set(conversations.scalars().all())
 
     memberships = await session.execute(
-        select(Membership.workspace_id).where(Membership.user_id == user.id)
+        select(Membership.workspace_id).where(Membership.user_id == user_id)
     )
     workspace_ids = set(memberships.scalars().all())
 
     channels: set[UUID] = set()
     keys: set[str] = set()
     for workspace_id in workspace_ids:
-        ids = await visible_channel_ids(session, workspace_id, user.id)
+        ids = await visible_channel_ids(session, workspace_id, user_id)
         channels |= ids
         keys |= {channel_key(workspace_id, channel_id) for channel_id in ids}
     for workspace_id in workspace_ids:
@@ -114,11 +116,14 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         if user is None:
             await websocket.close(code=CLOSE_UNAUTHORIZED)
             return
-        channels, private_ids, keys = await _load_subscriptions(session, user)
+        channels, private_ids, keys = await _load_subscriptions(session, user_id)
 
         pubsub = get_redis().pubsub()
-        if keys:
-            await pubsub.subscribe(*sorted(keys))
+        # Always hold one subscription: listen() stops as soon as there are none,
+        # which would leave people who have no workspace yet without live updates.
+        await pubsub.subscribe(f"ws:user:{user_id}", *sorted(keys))
+        # End the transaction so an idle socket does not hold a database connection.
+        await session.commit()
         await websocket.send_json(
             {
                 "type": "ready",
@@ -127,7 +132,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             }
         )
 
-        forward_task = asyncio.create_task(_forward(pubsub, websocket, user.id))
+        forward_task = asyncio.create_task(_forward(pubsub, websocket, user_id))
         try:
             while True:
                 frame = await websocket.receive_json()
@@ -151,12 +156,12 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     typing = bool(frame.get("typing", True))
                     try:
                         if scope_type == "channel":
-                            channel = await assert_channel_access(session, scope_id, user.id)
+                            channel = await assert_channel_access(session, scope_id, user_id)
                             key = channel_key(channel.workspace_id, channel.id)
                             workspace_id = channel.workspace_id
                         elif scope_type == "private":
                             conversation = await get_conversation(
-                                session, conversation_id=scope_id, user_id=user.id
+                                session, conversation_id=scope_id, user_id=user_id
                             )
                             key = private_key(conversation.workspace_id, conversation.id)
                             workspace_id = conversation.workspace_id
@@ -167,7 +172,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                             "scope_type": scope_type,
                             "scope_id": str(scope_id),
                             "workspace_id": str(workspace_id),
-                            "user_id": str(user.id),
+                            "user_id": str(user_id),
                             "typing": typing,
                         }
                         if scope_type == "channel":
@@ -175,6 +180,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         await get_redis().publish(key, json.dumps(event))
                     except (ChannelError, PrivateChatError, ValueError):
                         continue
+                    finally:
+                        await session.rollback()
                 elif frame.get("type") == "read.ack":
                     channel_id_raw = frame.get("channel_id") or frame.get("scope_id")
                     message_id_raw = (
@@ -189,7 +196,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                             session,
                             channel_id=channel_id,
                             message_id=message_id,
-                            user_id=user.id,
+                            user_id=user_id,
                         )
                         read_workspace_id = read.workspace_id
                         read_message_id = read.last_read_message_id
@@ -201,7 +208,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                             {
                                 "type": "read.ack",
                                 "channel_id": str(channel_id),
-                                "user_id": str(user.id),
+                                "user_id": str(user_id),
                                 "last_read_message_id": str(read_message_id),
                             },
                         )
@@ -209,10 +216,13 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         await session.rollback()
                         continue
                 elif frame.get("type") == "resubscribe":
-                    await pubsub.unsubscribe()
-                    channels, private_ids, keys = await _load_subscriptions(session, user)
-                    if keys:
-                        await pubsub.subscribe(*sorted(keys))
+                    previous = keys
+                    channels, private_ids, keys = await _load_subscriptions(session, user_id)
+                    if keys - previous:
+                        await pubsub.subscribe(*sorted(keys - previous))
+                    if previous - keys:
+                        await pubsub.unsubscribe(*sorted(previous - keys))
+                    await session.commit()
                     await websocket.send_json(
                         {
                             "type": "ready",
