@@ -324,7 +324,11 @@ export function MembersView() {
 
 function repoProgress(r: Repository) {
   const items = `${r.documentsRead.toLocaleString()} ${r.documentsRead === 1 ? "item" : "items"} read`;
-  if (r.status === "failed") return `stopped after an error, ${items}`;
+  if (r.status === "failed") {
+    if (r.failure === "setup") return `${items}. The server's GitHub App settings are missing or wrong. Whoever runs it needs to fix them.`;
+    if (r.failure === "access") return `${items}. GitHub didn't let Recolly read this repository. Check that the app is still installed on it.`;
+    return `stopped after an error, ${items}. Try "Read again", then check the server's logs.`;
+  }
   return r.status === "ready" ? items : `reading now, ${items} so far`;
 }
 
@@ -356,6 +360,7 @@ export function ReposView() {
       return qc.invalidateQueries({ queryKey: qk.repos(workspaceId) });
     },
   });
+  const isReading = repos?.some((r) => r.status === "indexing" || r.status === "queued");
   const statusTone = { ready: "accent", indexing: "warn", queued: "neutral", failed: "danger" } as const;
 
   return (
@@ -363,7 +368,7 @@ export function ReposView() {
       <PageHeader title="GitHub" subtitle="Read-only access to the repositories you choose" />
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-6 p-4 py-6">
-          {result === "connected" && <Notice tone="accent">GitHub is connected. Recolly is reading your repositories now.</Notice>}
+          {result === "connected" && isReading && <Notice tone="accent">GitHub is connected. Recolly is reading your repositories now.</Notice>}
           {result === "taken" && <Notice tone="danger">That GitHub account is already connected to another Recolly workspace.</Notice>}
           {result === "failed" && <Notice tone="danger">Recolly couldn&apos;t connect to GitHub. Please try again.</Notice>}
           <Card
@@ -422,7 +427,7 @@ export function ReposView() {
           </Card>
           <Dialog open={!!removing} onClose={() => setRemoving(null)} title="Remove this repository?">
             <p className="text-sm text-muted">
-              Recolly will forget everything it read from <span className="font-mono text-ink">{removing?.fullName}</span>. Nothing on GitHub changes.
+              Recolly will forget everything it read from <span className="font-mono text-ink">{removing?.fullName}</span>. Your code on GitHub is never touched. To end Recolly&apos;s access as well, use &quot;Add or remove repositories&quot;.
             </p>
             {remove.error && <Notice tone="danger">{remove.error.message}</Notice>}
             <div className="mt-4 flex justify-end gap-2">

@@ -363,7 +363,8 @@ export const toRepository = (r: WireRepository): Repository => ({
   id: r.id,
   fullName: r.full_name,
   defaultBranch: r.default_branch,
-  status: r.status === "indexed" ? "ready" : r.status === "failed" ? "failed" : r.status === "indexing" ? "indexing" : "queued",
+  status: r.status === "indexed" ? "ready" : r.status.startsWith("failed") ? "failed" : r.status === "indexing" ? "indexing" : "queued",
+  failure: r.status === "failed_setup" ? "setup" : r.status === "failed_access" ? "access" : r.status === "failed" ? "other" : undefined,
   documentsRead: r.documents_read,
 });
 
