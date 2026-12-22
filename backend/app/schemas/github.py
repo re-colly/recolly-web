@@ -34,12 +34,6 @@ class RepositoryOut(BaseModel):
     created_at: datetime
 
 
-class GitHubCallbackOut(BaseModel):
-    workspace_id: UUID
-    installation_id: int
-    repository_ids: list[UUID] = Field(default_factory=list)
-
-
 class PullRequestOut(BaseModel):
     number: int
     title: str

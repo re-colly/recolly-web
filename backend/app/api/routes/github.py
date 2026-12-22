@@ -7,6 +7,7 @@ from uuid import UUID
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +20,6 @@ from app.models.repository import GitHubInstallation, Repository, RepositoryWork
 from app.models.usage import UsageRecord
 from app.models.user import User
 from app.schemas.github import (
-    GitHubCallbackOut,
     InstallUrlOut,
     PullRequestOut,
     RepositoryCreate,
@@ -59,24 +59,52 @@ router = APIRouter(tags=["github"])
 async def get_install_url(
     ctx: WorkspaceContext = Depends(require_workspace_role("owner", "admin")),
 ) -> InstallUrlOut:
+    if not get_settings().github_app_slug:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="connecting GitHub isn't set up on this server yet. "
+            "Whoever runs it needs to add the GitHub App settings.",
+        )
     state = create_install_state(workspace_id=str(ctx.workspace_id), user_id=str(ctx.user.id))
     return InstallUrlOut(url=install_url(state))
 
 
-@router.get("/github/callback", response_model=GitHubCallbackOut)
+@router.get("/github/callback")
 async def callback(
-    installation_id: int,
-    state: str,
+    installation_id: int | None = None,
+    state: str = "",
     session: AsyncSession = Depends(get_session),
-) -> GitHubCallbackOut:
+) -> RedirectResponse:
+    """GitHub sends the admin's browser here after installing, so always go back to the app."""
+    origin = get_settings().frontend_origin
     try:
         claims = decode_install_state(state)
     except jwt.PyJWTError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="invalid state"
-        ) from None
+        return RedirectResponse(f"{origin}/app", status_code=status.HTTP_303_SEE_OTHER)
     workspace_id = UUID(claims["workspace_id"])
-    user = await session.get(User, UUID(claims["user_id"]))
+    outcome = "connected"
+    try:
+        if installation_id is None:
+            outcome = "failed"
+        else:
+            await _link_installation(
+                session,
+                installation_id=installation_id,
+                workspace_id=workspace_id,
+                user_id=UUID(claims["user_id"]),
+            )
+    except HTTPException as exc:
+        outcome = "taken" if exc.status_code == status.HTTP_409_CONFLICT else "failed"
+    return RedirectResponse(
+        f"{origin}/w/{workspace_id}/settings/repos?github={outcome}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+async def _link_installation(
+    session: AsyncSession, *, installation_id: int, workspace_id: UUID, user_id: UUID
+) -> None:
+    user = await session.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid state")
     await set_request_context(session, user_id=user.id)
@@ -151,11 +179,6 @@ async def callback(
     await session.commit()
     for repository_id in repository_ids:
         await enqueue_index(repository_id)
-    return GitHubCallbackOut(
-        workspace_id=workspace_id,
-        installation_id=installation_id,
-        repository_ids=repository_ids,
-    )
 
 
 @router.get("/workspaces/{workspace_id}/repositories", response_model=list[RepositoryOut])

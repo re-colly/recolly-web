@@ -125,6 +125,10 @@ proposals run synchronously in the request.
 - GitHub: install URL/callback (syncs selected installation repositories when
   the App is configured), repository connect/list, open pull request listing,
   webhook receiver and PR review route; GitHub access is read-only.
+- GitHub App setup: Setup URL `https://<api>/github/callback`, webhook URL
+  `https://<api>/github/webhooks`, read-only Contents, Issues, Pull requests and Metadata,
+  events Push, Pull request and Issues. `GITHUB_APP_SLUG` is the last part of the app's
+  public link. After installing, the callback sends the admin back to `FRONTEND_ORIGIN`.
 - PR review runs inline in development/tests and is queued to the RQ worker when
   `RUN_JOBS_INLINE=false`, streaming `message.delta` and `message.completed`
   events into the requesting channel.
