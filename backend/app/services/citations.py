@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+CITATION_RE = re.compile(r"\[S(\d+)\]")
+
+
+@dataclass
+class Citation:
+    id: str
+    source_type: str = ""
+    source_id: str = ""
+    label: str = ""
+
+
+def validate_citations(text: str, allowed: set[str]) -> tuple[str, list[Citation]]:
+    citations: list[Citation] = []
+    seen: set[str] = set()
+
+    def replace(match: re.Match[str]) -> str:
+        citation_id = f"S{match.group(1)}"
+        if citation_id not in allowed:
+            return ""
+        if citation_id not in seen:
+            seen.add(citation_id)
+            citations.append(Citation(id=citation_id))
+        return f"[{citation_id}]"
+
+    cleaned = CITATION_RE.sub(replace, text)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([.,!?;:])", r"\1", cleaned)
+    return cleaned.strip(), citations

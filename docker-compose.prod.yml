@@ -1,0 +1,55 @@
+x-backend: &backend
+  image: ${RECOLLY_IMAGE:-recolly-backend:latest}
+  build:
+    context: ./backend
+  env_file:
+    - ${ENV_FILE:-.env.production}
+  environment:
+    ENVIRONMENT: production
+    LOG_FORMAT: json
+    RUN_JOBS_INLINE: "false"
+    COOKIE_SECURE: "true"
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+  api:
+    <<: *backend
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - "*"
+    ports:
+      - "${API_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.workers.runner"]
+
+  migrate:
+    <<: *backend
+    profiles: ["release"]
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
