@@ -296,6 +296,9 @@ export const httpApi: ApiClient = {
   unshare: (id) => req("DELETE", `/shares/${id}`),
 
   listRepositories: async (ws) => (await req<WireRepository[]>("GET", `/workspaces/${ws}/repositories`)).map(toRepository),
+  readRepositoryAgain: async (ws, id) => {
+    await req("POST", `/workspaces/${ws}/repositories/${id}/index`);
+  },
   githubInstallUrl: async (ws) => (await req<{ url: string }>("GET", `/workspaces/${ws}/github/install-url`)).url,
 
   listMyKeys: async () => (await req<WireKey[]>("GET", "/me/keys")).map((k) => toKey(k, "me")),

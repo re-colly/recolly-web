@@ -129,6 +129,9 @@ proposals run synchronously in the request.
   `https://<api>/github/webhooks`, read-only Contents, Issues, Pull requests and Metadata,
   events Push, Pull request and Issues. `GITHUB_APP_SLUG` is the last part of the app's
   public link. After installing, the callback sends the admin back to `FRONTEND_ORIGIN`.
+- Repository reading saves its progress, so a restart continues where it stopped. Admins can
+  start it again with `POST /workspaces/{id}/repositories/{repository_id}/index`. Without a
+  Gemini key the code is still found by keyword.
 - PR review runs inline in development/tests and is queued to the RQ worker when
   `RUN_JOBS_INLINE=false`, streaming `message.delta` and `message.completed`
   events into the requesting channel.

@@ -100,6 +100,7 @@ export interface ApiClient {
 
   // GitHub (F11, F12)
   listRepositories(workspaceId: Id): Promise<Repository[]>;
+  readRepositoryAgain(workspaceId: Id, repositoryId: Id): Promise<void>;
   githubInstallUrl(workspaceId: Id): Promise<string>;
 
   // Keys (F21)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import fnmatch
 import hashlib
@@ -10,11 +11,11 @@ from urllib.parse import quote
 from uuid import UUID
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.db import SessionLocal, set_request_context
+from app.core.db import SessionLocal, engine, set_request_context
 from app.models.memory import MemoryItem
 from app.models.repository import (
     GitHubInstallation,
@@ -87,6 +88,7 @@ BINARY_EXTENSIONS = {
     ".db",
 }
 MAX_FILE_BYTES = 1_000_000
+FILES_AT_ONCE = 10
 
 
 @dataclass
@@ -229,7 +231,13 @@ async def _upsert_document(
     sha: str,
     content: str,
     metadata: dict[str, Any] | None = None,
+    embedded: set[UUID],
 ) -> tuple[RepoDocument, bool]:
+    """Save a document. True means that its memory still has to be written.
+
+    ``embedded`` holds the documents that already have embeddings. Others are written again,
+    so a repository read without a working AI key gets them once there is one.
+    """
     existing = await session.scalar(
         select(RepoDocument).where(
             RepoDocument.repository_id == repository.id,
@@ -239,7 +247,7 @@ async def _upsert_document(
     )
     content_hash = _doc_hash(content)
     if existing is not None:
-        if existing.content_hash == content_hash:
+        if existing.content_hash == content_hash and existing.id in embedded:
             return existing, False
         await session.execute(
             delete(MemoryItem).where(
@@ -267,7 +275,37 @@ async def _upsert_document(
     return document, True
 
 
+async def _embedded_documents(session: AsyncSession, repository_id: UUID) -> set[UUID]:
+    return set(
+        await session.scalars(
+            select(RepoDocument.id).where(
+                RepoDocument.repository_id == repository_id,
+                select(MemoryItem.id)
+                .where(
+                    MemoryItem.source_type == "repo",
+                    MemoryItem.source_id == RepoDocument.id,
+                    MemoryItem.embedding.is_not(None),
+                )
+                .exists(),
+            )
+        )
+    )
+
+
 async def index_repository(repository_id: UUID) -> None:
+    """Read a repository. Reads of the same one take turns, so they never clash."""
+    lock_key = int.from_bytes(repository_id.bytes[:8], "big", signed=True)
+    # Postgres drops this lock by itself if the process stops.
+    async with engine.connect() as connection:
+        lock = await connection.execution_options(isolation_level="AUTOCOMMIT")
+        await lock.execute(select(func.pg_advisory_lock(lock_key)))
+        try:
+            await _read_repository(repository_id)
+        finally:
+            await lock.execute(select(func.pg_advisory_unlock(lock_key)))
+
+
+async def _read_repository(repository_id: UUID) -> None:
     async with SessionLocal() as session:
         mapping = await session.scalar(
             select(RepositoryWorkspace).where(RepositoryWorkspace.repository_id == repository_id)
@@ -287,9 +325,27 @@ async def index_repository(repository_id: UUID) -> None:
             return
         await set_request_context(session, user_id=owner_id, workspace_id=workspace_id)
 
+        async def save_progress() -> None:
+            # A restart then continues from here. The access settings end with each transaction.
+            await session.commit()
+            await set_request_context(session, user_id=owner_id, workspace_id=workspace_id)
+
         client = GitHubClient(repository.installation_id)
         seen: set[tuple[str, str]] = set()
         try:
+            repository.status = "indexing"
+            await save_progress()
+            embedded = await _embedded_documents(session, repository.id)
+            known_files = {
+                document.path: document.sha
+                for document in await session.scalars(
+                    select(RepoDocument).where(
+                        RepoDocument.repository_id == repository.id,
+                        RepoDocument.kind == "file",
+                    )
+                )
+                if document.id in embedded
+            }
             ref_sha = await client.get_branch_sha(repository.full_name, repository.default_branch)
             tree = await client.get_tree(repository.full_name, ref_sha)
             ignore_patterns = list(repository.ignore_patterns or [])
@@ -299,36 +355,49 @@ async def index_repository(repository_id: UUID) -> None:
                 if text:
                     ignore_patterns.extend(parse_gitignore(text))
 
+            to_read: list[RepoEntry] = []
             for entry in tree:
                 if entry.type != "blob" or not should_index(
                     entry.path, size=entry.size, ignore_patterns=ignore_patterns
                 ):
                     continue
-                text = await client.get_text(repository.full_name, entry.path, ref_sha)
-                if text is None or "\x00" in text:
-                    continue
-                redacted = redact_secrets(text).text
-                document, changed = await _upsert_document(
-                    session,
-                    repository=repository,
-                    kind="file",
-                    path=entry.path,
-                    sha=entry.sha,
-                    content=redacted,
-                    metadata={"size": entry.size},
+                if known_files.get(entry.path) == entry.sha:
+                    seen.add(("file", entry.path))
+                else:
+                    to_read.append(entry)
+
+            for start in range(0, len(to_read), FILES_AT_ONCE):
+                batch = to_read[start : start + FILES_AT_ONCE]
+                texts = await asyncio.gather(
+                    *(client.get_text(repository.full_name, entry.path, ref_sha) for entry in batch)
                 )
-                seen.add(("file", entry.path))
-                if not changed:
-                    continue
-                chunks = chunk_symbols(redacted, path=entry.path)
-                await _index_chunks(
-                    session,
-                    repository,
-                    document,
-                    chunks,
-                    owner_id,
-                    extra_ref={"commit_sha": ref_sha},
-                )
+                for entry, text in zip(batch, texts, strict=True):
+                    if text is None or "\x00" in text:
+                        continue
+                    redacted = redact_secrets(text).text
+                    document, changed = await _upsert_document(
+                        session,
+                        repository=repository,
+                        kind="file",
+                        path=entry.path,
+                        sha=entry.sha,
+                        content=redacted,
+                        metadata={"size": entry.size},
+                        embedded=embedded,
+                    )
+                    seen.add(("file", entry.path))
+                    if not changed:
+                        continue
+                    chunks = chunk_symbols(redacted, path=entry.path)
+                    await _index_chunks(
+                        session,
+                        repository,
+                        document,
+                        chunks,
+                        owner_id,
+                        extra_ref={"commit_sha": ref_sha},
+                    )
+                await save_progress()
 
             for issue in await client.list_issues(repository.full_name):
                 path = f"issues/{issue['number']}"
@@ -342,6 +411,7 @@ async def index_repository(repository_id: UUID) -> None:
                     sha=_doc_hash(content),
                     content=content,
                     metadata={"number": issue["number"], "state": issue.get("state")},
+                    embedded=embedded,
                 )
                 seen.add(("issue", path))
                 if changed:
@@ -354,6 +424,7 @@ async def index_repository(repository_id: UUID) -> None:
                         extra_ref={"issue_number": issue["number"]},
                     )
 
+            await save_progress()
             for pull in await client.list_pulls(repository.full_name):
                 path = f"pulls/{pull['number']}"
                 raw_content = f"# {pull.get('title', '')}\n\n{pull.get('body') or ''}".strip()
@@ -366,6 +437,7 @@ async def index_repository(repository_id: UUID) -> None:
                     sha=_doc_hash(content),
                     content=content,
                     metadata={"number": pull["number"], "state": pull.get("state")},
+                    embedded=embedded,
                 )
                 seen.add(("pull", path))
                 if changed:
@@ -383,6 +455,7 @@ async def index_repository(repository_id: UUID) -> None:
                         extra_ref=extra_ref,
                     )
 
+            await save_progress()
             commits = await client.list_commits(repository.full_name, ref_sha)
             for commit in commits:
                 sha = commit.get("sha", "")
@@ -396,6 +469,7 @@ async def index_repository(repository_id: UUID) -> None:
                     sha=sha,
                     content=content,
                     metadata={"sha": sha},
+                    embedded=embedded,
                 )
                 seen.add(("commit", path))
                 if changed:
@@ -475,19 +549,20 @@ async def _index_chunks(
         )
         for chunk in chunks
     ]
+    target: dict[str, Any] = {
+        "workspace_id": repository.workspace_id,
+        "scope_type": "workspace",
+        "scope_id": repository.workspace_id,
+        "source_type": "repo",
+        "source_id": document.id,
+        "author_id": owner_id,
+    }
     try:
-        await index_memory(
-            session,
-            prepared,
-            workspace_id=repository.workspace_id,
-            scope_type="workspace",
-            scope_id=repository.workspace_id,
-            source_type="repo",
-            source_id=document.id,
-            author_id=owner_id,
-        )
-    except (NoProviderKeyError, ProviderError):
-        logger.warning("repo memory indexing skipped; no usable embedding key")
+        await index_memory(session, prepared, **target)
+    except (NoProviderKeyError, ProviderError, httpx.HTTPError):
+        # Keyword search still finds these. The next read tries the embeddings again.
+        logger.warning("no embeddings for repository document %s", document.id)
+        await index_memory(session, prepared, embeddings=[None] * len(prepared), **target)
 
 
 async def handle_webhook(event: str, payload: dict[str, Any]) -> None:
