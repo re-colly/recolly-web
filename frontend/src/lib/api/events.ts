@@ -17,6 +17,10 @@ const errorDetail = {
   no_key: "Add a Gemini or Groq key so the agent can answer.",
   key_invalid: "The provider rejected this API key. Check it on the AI keys page.",
   rate_limited: "The AI provider's rate limit was reached. Try again in a minute.",
+  key_unreadable: "The server can't open your saved AI key. Its worker needs the same KEK_MASTER_KEY as the api.",
+  model_unavailable: "The server is set to an AI model that the provider no longer offers. Whoever runs it needs to update the model name.",
+  too_large: "That was too much for this key's limits. Ask something shorter or more specific.",
+  provider_down: "The AI provider couldn't be reached. Try again in a minute.",
   provider_error: "The AI provider could not answer. Please ask again.",
 } as const;
 

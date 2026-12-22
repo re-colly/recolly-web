@@ -12,6 +12,16 @@ Cite sources with ids like [S1]. Only cite ids that appear in the sources below.
 You have no tools. Do not claim to have read anything that was not supplied."""
 
 
+# Groq's free tier refuses a request of more than about 8,000 tokens, answer included, so all
+# the sources and recent messages together have to stay well below that.
+SOURCES_CHARS = 12_000
+MESSAGE_CHARS = 600
+
+
+def shorten(text: str, limit: int) -> str:
+    return text if len(text) <= limit else f"{text[:limit]}\n[shortened]"
+
+
 def escape_untrusted(text: object | None) -> str:
     """Neutralize tag/quote injection inside untrusted prompt data blocks."""
     return (
@@ -24,12 +34,19 @@ def escape_untrusted(text: object | None) -> str:
 
 
 def _source_block(hits: list[MemoryHit]) -> str:
+    # Short sources leave room for the long ones.
+    room = SOURCES_CHARS
+    limits: dict[int, int] = {}
+    by_length = sorted(range(len(hits)), key=lambda index: len(hits[index].content))
+    for position, index in enumerate(by_length):
+        limits[index] = min(len(hits[index].content), room // (len(hits) - position))
+        room -= limits[index]
     blocks: list[str] = []
     for index, hit in enumerate(hits, start=1):
         label = hit.repo_ref.get("path") if hit.repo_ref else hit.source_type
         blocks.append(
             f'<source id="S{index}" type="{hit.source_type}" label="{escape_untrusted(label)}">\n'
-            f"{escape_untrusted(hit.content)}\n"
+            f"{escape_untrusted(shorten(hit.content, limits[index - 1]))}\n"
             "</source>"
         )
     return "\n\n".join(blocks) if blocks else "(no sources retrieved)"
@@ -39,7 +56,7 @@ def _recent_block(recent: list) -> str:
     lines: list[str] = []
     for message in recent[-12:]:
         author = getattr(message, "author_type", None) or getattr(message, "role", "user")
-        body = getattr(message, "body", "")
+        body = shorten(getattr(message, "body", ""), MESSAGE_CHARS)
         lines.append(f"{escape_untrusted(author)}: {escape_untrusted(body)}")
     return "\n".join(lines) if lines else "(no recent messages)"
 

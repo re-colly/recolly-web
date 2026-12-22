@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 from collections.abc import AsyncIterator
 
 import httpx
+from cryptography.exceptions import InvalidTag
 
 from app.core.metrics import increment
 from app.models.provider_key import ProviderKey
@@ -19,6 +21,8 @@ from app.services.providers.base import (
 from app.services.providers.gemini import GeminiProvider
 from app.services.providers.groq import GroqProvider
 from app.services.rate_limit import allow_request
+
+logger = logging.getLogger(__name__)
 
 
 class ProviderRegistry:
@@ -50,7 +54,13 @@ async def generate_with_fallback(
             )
             increment("provider_errors_total", kind="rate_limited", provider=key.provider)
             continue
-        provider = ProviderRegistry.for_key(key)
+        try:
+            provider = ProviderRegistry.for_key(key)
+        except (InvalidTag, RuntimeError, ValueError):
+            logger.error("a saved AI key can't be opened; is KEK_MASTER_KEY the same everywhere?")
+            last_error = ProviderError("key_unreadable", "the saved key can't be opened")
+            increment("provider_errors_total", kind="key_unreadable", provider=key.provider)
+            continue
         for attempt in range(3):
             started = False
             try:

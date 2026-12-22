@@ -249,20 +249,20 @@ export function MembersView() {
         <div className="mx-auto max-w-3xl space-y-6 p-4 py-6">
           {welcome && <Notice tone="accent">Your workspace is ready. Invite your team so the agent can learn from your shared discussions.</Notice>}
           {canManage && (
-            <Card title="Invite people" description="Send an email invite or copy a link. Links expire after 7 days.">
+            <Card title="Invite people" description="Create a link and send it to your teammate yourself, because Recolly doesn't send emails. Each link works once and expires after 7 days.">
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Input type="email" placeholder="teammate@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
                 <select value={role} onChange={(e) => setRole(e.target.value as Role)} className="h-10 rounded-lg border border-line bg-canvas px-3 text-sm">
                   <option value="member">Member</option>
                   <option value="admin">Admin</option>
                 </select>
-                <Button onClick={() => invite.mutate(true)} disabled={!email} loading={invite.isPending && invite.variables}>
-                  Send invite
+                <Button className="shrink-0" onClick={() => invite.mutate(true)} disabled={!email} loading={invite.isPending && invite.variables}>
+                  Create link
                 </Button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="secondary" size="sm" onClick={() => invite.mutate(false)} loading={invite.isPending && !invite.variables}>
-                  Create invite link
+                  Create a link without an email
                 </Button>
                 {invite.data && (
                   <>
@@ -281,7 +281,7 @@ export function MembersView() {
                   </>
                 )}
               </div>
-              {invite.isSuccess && invite.data.email && <p className="text-sm text-accent">Invite sent to {invite.data.email}.</p>}
+              {invite.isSuccess && invite.data.email && <p className="text-sm text-accent">Send this link to {invite.data.email}. Only an account with that email can use it.</p>}
             </Card>
           )}
           <Card title={`Members (${members?.length ?? 0})`}>

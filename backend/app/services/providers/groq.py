@@ -12,7 +12,7 @@ from app.services.providers.base import (
     ProviderError,
     TextDelta,
 )
-from app.services.providers.gemini import _classify_status
+from app.services.providers.gemini import provider_error
 
 
 class GroqProvider:
@@ -51,10 +51,7 @@ class GroqProvider:
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise ProviderError(
-                        _classify_status(response.status_code),  # type: ignore[arg-type]
-                        f"groq returned {response.status_code}",
-                    )
+                    raise provider_error(self.name, response)
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -79,10 +76,7 @@ class GroqProvider:
                 data={"model": get_settings().groq_transcribe_model, "response_format": "json"},
             )
         if response.status_code != 200:
-            raise ProviderError(
-                _classify_status(response.status_code),  # type: ignore[arg-type]
-                f"groq returned {response.status_code}",
-            )
+            raise provider_error(self.name, response)
         return str(response.json().get("text", "")).strip()
 
     async def embed(self, texts: list[str]) -> list[list[float]]:

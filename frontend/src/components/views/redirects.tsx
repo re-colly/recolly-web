@@ -4,6 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useChannels, useMe, useWorkspaces } from "@/lib/queries";
 import { Spinner } from "@/components/ui/misc";
+import { pendingInvitePath } from "@/lib/invite";
 
 const Loading = () => (
   <div className="flex h-full flex-1 items-center justify-center">
@@ -11,7 +12,7 @@ const Loading = () => (
   </div>
 );
 
-/** "/" sends you to your first workspace, or to create one, or to log in. */
+/** "/" sends you to an invite you opened, to your first workspace, or to create one, or to log in. */
 export function HomeRedirect() {
   const router = useRouter();
   const { data: me, isLoading } = useMe();
@@ -19,7 +20,7 @@ export function HomeRedirect() {
   useEffect(() => {
     if (isLoading) return;
     if (!me) router.replace("/login");
-    else if (workspaces) router.replace(workspaces[0] ? `/w/${workspaces[0].id}` : "/new");
+    else if (workspaces) router.replace(pendingInvitePath() ?? (workspaces[0] ? `/w/${workspaces[0].id}` : "/new"));
   }, [me, isLoading, workspaces, router]);
   return <Loading />;
 }

@@ -327,7 +327,7 @@ export interface SearchResult {
 // GET /workspaces/:id/search?q= -> SearchResult[]
 
 // ---------- WebSocket events ----------
-export type AgentErrorReason = "rate_limited" | "no_key" | "key_invalid" | "provider_error";
+export type AgentErrorReason = "rate_limited" | "no_key" | "key_invalid" | "key_unreadable" | "model_unavailable" | "too_large" | "provider_down" | "provider_error";
 
 export type ServerEvent =
   | { type: "message.created"; message: Message }
