@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -7,11 +8,13 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
+import httpx
 import pytest
 from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.db import set_request_context
+from app.models.memory import MemoryItem
 from app.models.repository import (
     GitHubInstallation,
     RepoDocument,
@@ -513,3 +516,118 @@ def test_should_index_rules():
     assert not should_index("big.bin", size=2_000_000)
     assert not should_index("image.png", size=10)
     assert not should_index("secret.txt", size=10, ignore_patterns=["secret.txt"])
+
+
+async def _repository_memory(session, seeded_workspace):
+    await session.rollback()
+    await set_request_context(
+        session, user_id=seeded_workspace.owner_id, workspace_id=seeded_workspace.id
+    )
+    return (await session.scalars(select(MemoryItem).where(MemoryItem.source_type == "repo"))).all()
+
+
+async def test_repository_is_searchable_without_embeddings_and_gets_them_later(
+    session, seeded_workspace, monkeypatch
+):
+    repository = await _connect_repo(session, seeded_workspace)
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", FakeClient)
+    await index_repository(repository.id)
+    items = await _repository_memory(session, seeded_workspace)
+    assert any("def main" in item.content for item in items)
+    assert all(item.embedding is None for item in items)
+
+    async def fake_embed(*args, texts, **kwargs):
+        return [[0.1] * 768 for _ in texts]
+
+    monkeypatch.setattr("app.services.memory.embed_texts", fake_embed)
+    await index_repository(repository.id)
+    again = await _repository_memory(session, seeded_workspace)
+    assert len(again) == len(items)
+    assert all(item.embedding is not None for item in again)
+
+
+async def test_interrupted_read_continues_where_it_stopped(session, seeded_workspace, monkeypatch):
+    repository = await _connect_repo(session, seeded_workspace)
+    read: list[str] = []
+
+    class FlakyClient(FakeClient):
+        files = {f"src/{number}.py": f"value = {number}\n" for number in range(15)}
+        broken = True
+
+        async def get_text(self, full_name: str, path: str, ref: str):
+            if self.broken and path == "src/14.py":
+                raise httpx.ConnectError("connection lost")
+            read.append(path)
+            return await super().get_text(full_name, path, ref)
+
+    async def fake_embed(*args, texts, **kwargs):
+        return [[0.1] * 768 for _ in texts]
+
+    monkeypatch.setattr("app.services.memory.embed_texts", fake_embed)
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", FlakyClient)
+    await index_repository(repository.id)
+    await session.rollback()
+    await set_request_context(session, workspace_id=seeded_workspace.id)
+    await session.refresh(repository)
+    assert repository.status == "failed"
+
+    FlakyClient.broken = False
+    read.clear()
+    await index_repository(repository.id)
+    await session.rollback()
+    await set_request_context(session, workspace_id=seeded_workspace.id)
+    await session.refresh(repository)
+    assert repository.status == "indexed"
+    assert "src/0.py" not in read
+    assert "src/14.py" in read
+
+
+async def test_two_reads_of_a_repository_take_turns(session, seeded_workspace, monkeypatch):
+    repository = await _connect_repo(session, seeded_workspace)
+    active = 0
+    most_active = 0
+
+    class SlowClient(FakeClient):
+        async def get_branch_sha(self, full_name: str, branch: str) -> str:
+            nonlocal active, most_active
+            active += 1
+            most_active = max(most_active, active)
+            await asyncio.sleep(0.05)
+            return await super().get_branch_sha(full_name, branch)
+
+        async def list_commits(self, full_name: str, ref: str):
+            nonlocal active
+            active -= 1
+            return await super().list_commits(full_name, ref)
+
+    monkeypatch.setattr("app.services.github_indexer.GitHubClient", SlowClient)
+    await asyncio.gather(index_repository(repository.id), index_repository(repository.id))
+    await session.rollback()
+    await set_request_context(session, workspace_id=seeded_workspace.id)
+    await session.refresh(repository)
+    assert repository.status == "indexed"
+    assert most_active == 1
+
+
+async def test_admin_can_read_a_repository_again(
+    client, session, seeded_workspace, auth_headers, monkeypatch
+):
+    queued: list[str] = []
+
+    async def fake_enqueue(repository_id):
+        queued.append(str(repository_id))
+
+    monkeypatch.setattr("app.api.routes.github.enqueue_index", fake_enqueue)
+    repository = await _connect_repo(session, seeded_workspace)
+    path = f"/workspaces/{seeded_workspace.id}/repositories/{repository.id}/index"
+    member = await client.post(path, headers=auth_headers(seeded_workspace.member_id))
+    assert member.status_code == 403
+    owner = await client.post(path, headers=auth_headers(seeded_workspace.owner_id))
+    assert owner.status_code == 202
+    assert owner.json()["status"] == "indexing"
+    assert queued == [str(repository.id)]
+    listed = await client.get(
+        f"/workspaces/{seeded_workspace.id}/repositories",
+        headers=auth_headers(seeded_workspace.member_id),
+    )
+    assert listed.json()[0]["documents_read"] == 0

@@ -9,6 +9,8 @@ from app.core.db import engine
 
 logger = logging.getLogger(__name__)
 
+INDEX_TIMEOUT_SECONDS = 60 * 60
+
 
 async def enqueue_index(repository_id: UUID) -> None:
     if get_settings().run_jobs_inline:
@@ -20,7 +22,11 @@ async def enqueue_index(repository_id: UUID) -> None:
     from app.workers.queue import enqueue
 
     try:
-        await enqueue("app.workers.indexer.index_repository_sync", str(repository_id))
+        await enqueue(
+            "app.workers.indexer.index_repository_sync",
+            str(repository_id),
+            timeout=INDEX_TIMEOUT_SECONDS,
+        )
     except Exception:
         logger.exception("failed to enqueue repository indexing")
 

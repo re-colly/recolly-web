@@ -10,15 +10,18 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 
-async def enqueue(function, *args) -> None:
-    """Add a job to RQ, which needs a synchronous Redis client."""
+async def enqueue(function, *args, timeout: int | None = None) -> None:
+    """Add a job to RQ, which needs a synchronous Redis client.
+
+    ``timeout`` is in seconds. Without it a job gets RQ's default of 3 minutes.
+    """
 
     def run() -> None:
         from redis import Redis
         from rq import Queue
 
         with Redis.from_url(get_settings().redis_url) as connection:
-            Queue(connection=connection).enqueue(function, *args)
+            Queue(connection=connection).enqueue(function, *args, job_timeout=timeout)
 
     await asyncio.to_thread(run)
 

@@ -164,6 +164,7 @@ export interface WireRepository {
   full_name: string;
   default_branch: string;
   status: string;
+  documents_read: number;
 }
 export interface WireSearchHit {
   content: string;
@@ -363,7 +364,7 @@ export const toRepository = (r: WireRepository): Repository => ({
   fullName: r.full_name,
   defaultBranch: r.default_branch,
   status: r.status === "indexed" ? "ready" : r.status === "failed" ? "failed" : r.status === "indexing" ? "indexing" : "queued",
-  lastIndexedAt: null,
+  documentsRead: r.documents_read,
 });
 
 export function toErrorReason(reason: string): AgentErrorReason {

@@ -553,6 +553,13 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
       await wait();
       return db.repos[wsId] ?? [];
     },
+    async readRepositoryAgain(wsId, repoId) {
+      await wait();
+      const r = db.repos[wsId]?.find((x) => x.id === repoId);
+      if (!r) throw notFound("Repository");
+      r.status = "indexing";
+      setTimeout(() => (r.status = "ready"), 4000);
+    },
     async githubInstallUrl() {
       await wait();
       return "https://github.com/apps/your-recolly-app/installations/new";

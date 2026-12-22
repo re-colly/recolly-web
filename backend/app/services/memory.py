@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -42,7 +43,7 @@ async def index_memory(
     source_type: str,
     source_id: UUID,
     author_id: UUID,
-    embeddings: list[list[float]] | None = None,
+    embeddings: Sequence[list[float] | None] | None = None,
     provider: LLMProvider | None = None,
 ) -> list[UUID]:
     if not chunks:

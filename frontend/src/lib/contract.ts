@@ -283,8 +283,10 @@ export interface Repository {
   fullName: string;
   defaultBranch: string;
   status: "queued" | "indexing" | "ready" | "failed";
-  lastIndexedAt: IsoTime | null;
+  /** Files, issues, pull requests and commits saved so far. */
+  documentsRead: number;
 }
+// POST /workspaces/:id/repositories/:repositoryId/index -> Repository (admins: read it again)
 // POST /workspaces/:id/github/install -> { installUrl: string }
 // GET  /workspaces/:id/repositories -> Repository[]
 

@@ -8,7 +8,7 @@ import httpx
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import WorkspaceContext, get_current_user, require_workspace_role
@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.db import get_session, set_request_context
 from app.models.membership import Membership
 from app.models.message import Message
-from app.models.repository import GitHubInstallation, Repository, RepositoryWorkspace
+from app.models.repository import GitHubInstallation, RepoDocument, Repository, RepositoryWorkspace
 from app.models.usage import UsageRecord
 from app.models.user import User
 from app.schemas.github import (
@@ -160,6 +160,9 @@ async def _link_installation(
                 )
             )
             if duplicate is not None:
+                if duplicate.status != "indexed":
+                    duplicate.status = "indexing"
+                    repository_ids.append(duplicate.id)
                 continue
             repository = Repository(
                 workspace_id=workspace_id,
@@ -191,7 +194,44 @@ async def list_repositories(
         .where(Repository.workspace_id == ctx.workspace_id)
         .order_by(Repository.created_at)
     )
-    return [RepositoryOut.model_validate(row) for row in rows.scalars().all()]
+    counts = dict(
+        (
+            await session.execute(
+                select(RepoDocument.repository_id, func.count())
+                .where(RepoDocument.workspace_id == ctx.workspace_id)
+                .group_by(RepoDocument.repository_id)
+            )
+        ).all()
+    )
+    return [
+        RepositoryOut.model_validate(row).model_copy(
+            update={"documents_read": counts.get(row.id, 0)}
+        )
+        for row in rows.scalars().all()
+    ]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/repositories/{repository_id}/index",
+    response_model=RepositoryOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def read_repository_again(
+    repository_id: UUID,
+    ctx: WorkspaceContext = Depends(require_workspace_role("owner", "admin")),
+    session: AsyncSession = Depends(get_session),
+) -> RepositoryOut:
+    repository = await session.scalar(
+        select(Repository).where(
+            Repository.id == repository_id, Repository.workspace_id == ctx.workspace_id
+        )
+    )
+    if repository is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="repository not found")
+    repository.status = "indexing"
+    await session.commit()
+    await enqueue_index(repository.id)
+    return RepositoryOut.model_validate(repository)
 
 
 async def _repository_for_user(

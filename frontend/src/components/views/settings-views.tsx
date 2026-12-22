@@ -1,16 +1,15 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Copy, FolderGit2, History, KeyRound, Trash2 } from "lucide-react";
+import { ArrowLeft, Copy, FolderGit2, History, KeyRound, RotateCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { api, ApiRequestError, USE_MOCKS } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
-import type { AddKeyBody, KeyTier, Provider, ProviderKey, Role } from "@/lib/contract";
+import type { AddKeyBody, KeyTier, Provider, ProviderKey, Repository, Role } from "@/lib/contract";
 import { qk, useMe, useMembers, useMyKeys, useRepos, useWorkspace, useWorkspaceKeys } from "@/lib/queries";
 import { useUi } from "@/lib/store";
-import { formatTime } from "@/lib/utils";
 import { useRequireAuth } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/app-shell";
 import { Avatar } from "@/components/ui/avatar";
@@ -322,6 +321,12 @@ export function MembersView() {
   );
 }
 
+function repoProgress(r: Repository) {
+  const items = `${r.documentsRead.toLocaleString()} ${r.documentsRead === 1 ? "item" : "items"} read`;
+  if (r.status === "failed") return `stopped after an error, ${items}`;
+  return r.status === "ready" ? items : `reading now, ${items} so far`;
+}
+
 // ---------- GitHub repositories (F11, F12, F15) ----------
 export function ReposView() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
@@ -334,6 +339,13 @@ export function ReposView() {
       if (USE_MOCKS) alertMock(url);
       else window.location.href = url;
     },
+  });
+  const { data: ws } = useWorkspace(workspaceId);
+  const isAdmin = ws?.myRole === "owner" || ws?.myRole === "admin";
+  const qc = useQueryClient();
+  const reread = useMutation({
+    mutationFn: (id: string) => api.readRepositoryAgain(workspaceId, id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.repos(workspaceId) }),
   });
   const statusTone = { ready: "accent", indexing: "warn", queued: "neutral", failed: "danger" } as const;
 
@@ -361,9 +373,14 @@ export function ReposView() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-mono text-sm">{r.fullName}</p>
                       <p className="text-xs text-muted">
-                        {r.defaultBranch} · {r.lastIndexedAt ? `indexed at ${formatTime(r.lastIndexedAt)}` : "first index in progress"}
+                        {r.defaultBranch} · {repoProgress(r)}
                       </p>
                     </div>
+                    {isAdmin && r.status !== "queued" && (
+                      <Button size="sm" variant="ghost" loading={reread.isPending && reread.variables === r.id} onClick={() => reread.mutate(r.id)}>
+                        <RotateCw size={13} /> Read again
+                      </Button>
+                    )}
                     {r.status === "ready" && (
                       <Button size="sm" variant="secondary" onClick={() => openPanel({ kind: "catch-up", of: "repository", id: r.id, name: r.fullName })}>
                         <History size={13} /> Catch me up
@@ -374,6 +391,7 @@ export function ReposView() {
                 ))}
               </ul>
             )}
+            {reread.error && <Notice tone="danger">{reread.error.message}</Notice>}
             {install.error && <Notice tone="danger">{install.error.message}</Notice>}
             <Button onClick={() => install.mutate()} loading={install.isPending}>
               {repos?.length ? "Add or remove repositories" : "Connect GitHub"}

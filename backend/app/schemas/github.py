@@ -31,6 +31,7 @@ class RepositoryOut(BaseModel):
     default_branch: str
     status: str
     last_indexed_sha: str | None
+    documents_read: int = 0  # files, issues, pull requests and commits; only in the list
     created_at: datetime
 
 
