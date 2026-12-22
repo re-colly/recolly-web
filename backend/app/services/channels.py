@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import clear_workspace_context, set_request_context
@@ -57,12 +58,82 @@ async def create_channel(
     )
     session.add(channel)
     await session.flush()
-    if visibility == "restricted":
-        session.add(
-            ChannelMember(workspace_id=workspace_id, channel_id=channel.id, user_id=created_by)
-        )
-        await session.flush()
+    await join_channel(session, channel=channel, user_id=created_by)
     return channel
+
+
+async def join_channel(session: AsyncSession, *, channel: Channel, user_id: UUID) -> None:
+    """Add someone who can already see the channel. Joining twice is fine."""
+    await session.execute(
+        insert(ChannelMember)
+        .values(workspace_id=channel.workspace_id, channel_id=channel.id, user_id=user_id)
+        .on_conflict_do_nothing(index_elements=["channel_id", "user_id"])
+    )
+
+
+async def join_default_channel(session: AsyncSession, *, workspace_id: UUID, user_id: UUID) -> None:
+    """New workspace members start in its first public channel."""
+    channel = await session.scalar(
+        select(Channel)
+        .where(
+            Channel.workspace_id == workspace_id,
+            Channel.visibility == "public",
+            Channel.archived_at.is_(None),
+        )
+        .order_by(Channel.created_at, Channel.id)
+        .limit(1)
+    )
+    if channel is not None:
+        await join_channel(session, channel=channel, user_id=user_id)
+
+
+async def is_channel_member(session: AsyncSession, channel_id: UUID, user_id: UUID) -> bool:
+    row = await session.scalar(
+        select(ChannelMember.id).where(
+            ChannelMember.channel_id == channel_id, ChannelMember.user_id == user_id
+        )
+    )
+    return row is not None
+
+
+async def require_channel_member(session: AsyncSession, channel: Channel, user_id: UUID) -> None:
+    """Public channels can be read by the whole workspace, but posting needs membership."""
+    if not await is_channel_member(session, channel.id, user_id):
+        raise ChannelError(403, "join this channel to post in it")
+
+
+async def leave_channel(session: AsyncSession, *, channel: Channel, user_id: UUID) -> None:
+    if channel.visibility == "restricted":
+        # Lock the channel so two people can't both leave as the "other" member.
+        await session.execute(select(Channel.id).where(Channel.id == channel.id).with_for_update())
+        others = await session.scalar(
+            select(func.count())
+            .select_from(ChannelMember)
+            .where(ChannelMember.channel_id == channel.id, ChannelMember.user_id != user_id)
+        )
+        if not others:
+            raise ChannelError(409, "you are the only member; archive the channel instead")
+    await session.execute(
+        delete(ChannelMember).where(
+            ChannelMember.channel_id == channel.id, ChannelMember.user_id == user_id
+        )
+    )
+
+
+async def channel_membership(
+    session: AsyncSession, channel_ids: list[UUID], user_id: UUID
+) -> dict[UUID, tuple[bool, int]]:
+    """For each channel: whether this person is in it, and how many people are."""
+    rows = await session.execute(
+        select(
+            ChannelMember.channel_id,
+            func.bool_or(ChannelMember.user_id == user_id),
+            func.count(),
+        )
+        .where(ChannelMember.channel_id.in_(channel_ids))
+        .group_by(ChannelMember.channel_id)
+    )
+    return {channel_id: (joined, count) for channel_id, joined, count in rows.all()}
 
 
 async def list_channels(session: AsyncSession, workspace_id: UUID, user_id: UUID) -> list[Channel]:

@@ -28,6 +28,8 @@ class ChannelOut(BaseModel):
     visibility: str
     archived_at: datetime | None
     created_at: datetime
+    is_member: bool = False
+    member_count: int = 0
 
 
 class ChannelMemberAdd(BaseModel):

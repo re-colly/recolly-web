@@ -8,15 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.core.db import get_session
 from app.models.user import User
-from app.schemas.message import MessageCreate, MessageOut, MessageUpdate
+from app.schemas.message import FeedbackUpdate, MessageCreate, MessageOut, MessageUpdate
 from app.services.channels import ChannelError, assert_channel_access
 from app.services.events import publish_event
 from app.services.messages import (
     MessageError,
     delete_message,
     edit_message,
+    feedback_map,
     list_messages,
     post_message,
+    rate_message,
+    start_retry,
 )
 from app.services.reactions import reaction_map
 from app.workers.queue import enqueue_agent_job, enqueue_message_index
@@ -42,6 +45,7 @@ def _event(message) -> dict:
         "body": message.body,
         "citations": message.citations,
         "status": message.status,
+        "key_used": message.key_used,
         "edited_at": message.edited_at,
         "deleted_at": message.deleted_at,
         "created_at": message.created_at,
@@ -126,9 +130,15 @@ async def index(
         workspace_id=channel.workspace_id,
         message_ids=[message.id for message in messages],
     )
+    ratings = await feedback_map(
+        session, message_ids=[message.id for message in messages], user_id=user.id
+    )
     return [
         MessageOut.model_validate(message).model_copy(
-            update={"reactions": reactions.get(message.id, [])}
+            update={
+                "reactions": reactions.get(message.id, []),
+                "my_feedback": ratings.get(message.id),
+            }
         )
         for message in messages
     ]
@@ -191,4 +201,66 @@ async def destroy(
         "channel",
         message.channel_id,
         {"type": "message.deleted", "message": _event(message)},
+    )
+
+
+@router.post("/messages/{message_id}/retry", response_model=MessageOut)
+async def retry(
+    message_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> MessageOut:
+    try:
+        message = await start_retry(session, message_id=message_id, user_id=user.id)
+    except (ChannelError, MessageError) as exc:
+        await session.rollback()
+        raise _error(exc) from None
+    reactions = (
+        await reaction_map(session, workspace_id=message.workspace_id, message_ids=[message.id])
+    ).get(message.id, [])
+    await session.commit()
+    await publish_event(
+        message.workspace_id,
+        "channel",
+        message.channel_id,
+        {
+            "type": "message.updated",
+            "message": {
+                **_event(message),
+                "reactions": [item.model_dump(mode="json") for item in reactions],
+            },
+        },
+    )
+    await enqueue_agent_job(
+        workspace_id=message.workspace_id,
+        scope_type="channel",
+        scope_id=message.channel_id,
+        message_id=message.trigger_message_id,
+        asker_id=user.id,
+        reply_id=message.id,
+    )
+    return MessageOut.model_validate(message).model_copy(update={"reactions": reactions})
+
+
+@router.put("/messages/{message_id}/feedback", response_model=MessageOut)
+async def feedback(
+    message_id: UUID,
+    payload: FeedbackUpdate,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> MessageOut:
+    """Save my rating. It is private: other people are not told."""
+    try:
+        message = await rate_message(
+            session, message_id=message_id, user_id=user.id, rating=payload.rating
+        )
+    except (ChannelError, MessageError) as exc:
+        await session.rollback()
+        raise _error(exc) from None
+    reactions = (
+        await reaction_map(session, workspace_id=message.workspace_id, message_ids=[message.id])
+    ).get(message.id, [])
+    await session.commit()
+    return MessageOut.model_validate(message).model_copy(
+        update={"reactions": reactions, "my_feedback": payload.rating}
     )

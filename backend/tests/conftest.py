@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal, set_request_context
 from app.core.security import create_access_token
 from app.main import app
-from app.models.channel import Channel
+from app.models.channel import Channel, ChannelMember
 from app.models.membership import Membership
 from app.models.user import User
 from app.models.workspace import Workspace
@@ -27,6 +27,7 @@ TABLES = [
     "memory_items",
     "decisions",
     "channel_reads",
+    "message_feedback",
     "message_reactions",
     "repo_documents",
     "repositories",
@@ -145,6 +146,11 @@ async def _seed_workspace(session, email: str, name: str) -> SeededWorkspace:
         created_by=owner.id,
     )
     session.add(channel)
+    await session.flush()
+    for person in (owner, member):
+        session.add(
+            ChannelMember(workspace_id=workspace.id, channel_id=channel.id, user_id=person.id)
+        )
     await session.flush()
     return SeededWorkspace(
         id=workspace.id,

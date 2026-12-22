@@ -27,13 +27,16 @@ export const readFrame: FrameReader = async (raw) => {
       return { type: f.type, message: (await readMessages([f.message]))[0]! };
     case "message.delta":
       return { type: "message.delta", messageId: f.message_id, chunk: f.delta };
-    case "message.completed":
+    case "message.completed": {
+      const [message] = await readMessages([f.message]);
       return {
         type: "message.completed",
         messageId: f.message.id,
         body: f.message.body,
         citations: f.message.citations.map((c) => toCitation(c, f.message.workspace_id)),
+        keyUsed: message!.keyUsed,
       };
+    }
     case "message.deleted":
       return { type: "message.deleted", messageId: f.message.id, channelId: f.message.channel_id };
     case "message.reaction": {

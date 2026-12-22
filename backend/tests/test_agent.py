@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 import pytest
 from sqlalchemy import select
@@ -91,8 +92,10 @@ async def test_agent_streams_completes_and_records_usage(session, seeded_workspa
         score=1.0,
     )
 
+    question = replace(hit, content="THE QUESTION ITSELF", source_id=trigger.id)
+
     async def fake_search(*args, **kwargs):
-        return [hit]
+        return [question, hit]
 
     captured: dict = {}
 
@@ -132,6 +135,7 @@ async def test_agent_streams_completes_and_records_usage(session, seeded_workspa
     assert usage is not None
     assert usage.request_type == "agent_reply"
     assert "Redis was chosen" in captured["messages"][1].content
+    assert "THE QUESTION ITSELF" not in captured["messages"][1].content
 
 
 async def test_agent_without_key_marks_failure(session, seeded_workspace):

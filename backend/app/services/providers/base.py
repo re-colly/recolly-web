@@ -18,6 +18,7 @@ class ChatMessage:
 class TextDelta:
     text: str
     provider: str
+    key_owner: str = ""
 
 
 @dataclass

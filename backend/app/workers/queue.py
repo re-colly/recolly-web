@@ -30,6 +30,7 @@ async def enqueue_agent_job(
     scope_id: UUID,
     message_id: UUID,
     asker_id: UUID,
+    reply_id: UUID | None = None,
 ) -> None:
     """Queue an agent reply. Inline mode is the default for local development."""
     if get_settings().run_jobs_inline:
@@ -41,6 +42,7 @@ async def enqueue_agent_job(
             scope_id=scope_id,
             message_id=message_id,
             asker_id=asker_id,
+            reply_id=reply_id,
         )
         asyncio.create_task(run_agent_job(job))
         return
@@ -55,6 +57,7 @@ async def enqueue_agent_job(
             str(scope_id),
             str(message_id),
             str(asker_id),
+            str(reply_id) if reply_id else None,
         )
     except Exception:
         logger.exception("failed to enqueue agent job")

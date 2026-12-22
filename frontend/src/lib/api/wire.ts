@@ -5,6 +5,7 @@ import type {
   CitationKind,
   Id,
   Invite,
+  KeyUsed,
   Message,
   MessageStatus,
   PrivateConversation,
@@ -52,6 +53,8 @@ export interface WireChannel {
   name: string;
   visibility: Channel["visibility"];
   archived_at: string | null;
+  is_member: boolean;
+  member_count: number;
 }
 export interface WireUnread {
   channel_id: Id;
@@ -95,6 +98,8 @@ export interface WireMessage {
   citations: WireCitation[];
   reactions?: WireReaction[];
   status: MessageStatus;
+  key_used?: { owner: "user" | "workspace"; provider: Provider } | null;
+  my_feedback?: "up" | "down" | null; // only in answers to my own requests
   created_at: string;
   edited_at?: string | null;
   deleted_at?: string | null;
@@ -167,8 +172,7 @@ export const toInvite = (i: { id: Id; link: string; role: Role; expires_at: stri
   expiresAt: time(i.expires_at),
 });
 
-/** Everyone in a workspace is in its public channels; restricted ones are only listed for members. */
-export const toChannel = (c: WireChannel, memberCount: number, unread?: WireUnread): Channel => ({
+export const toChannel = (c: WireChannel, unread?: WireUnread): Channel => ({
   id: c.id,
   workspaceId: c.workspace_id,
   name: c.name,
@@ -176,8 +180,8 @@ export const toChannel = (c: WireChannel, memberCount: number, unread?: WireUnre
   archivedAt: timeOrNull(c.archived_at),
   unreadCount: unread?.unread_count ?? 0,
   lastReadMessageId: unread?.last_read_message_id ?? null,
-  isMember: true,
-  memberCount,
+  isMember: c.is_member,
+  memberCount: c.member_count,
 });
 
 type Source = { source_type: string; scope_type?: string; scope_id?: string; repo_ref?: WireRepoRef | null };
@@ -216,6 +220,10 @@ export const toReactions = (list: WireReaction[] | undefined): Reaction[] =>
 
 const unknownUser = (id: Id): User => ({ id, email: "", displayName: "Former member", avatarUrl: null, githubLogin: null });
 
+/** An agent reply's author_id is the person who asked. */
+const toKeyUsed = (m: WireMessage, users: Map<Id, User>): KeyUsed | null =>
+  m.key_used ? { ...m.key_used, userName: m.key_used.owner === "user" ? (users.get(m.author_id)?.displayName ?? null) : null } : null;
+
 /** Private messages use the conversation id as channelId, as queries.ts expects. */
 export function toMessage(m: WireMessage, users: Map<Id, User>): Message {
   const isAgent = m.role ? m.role === "assistant" : m.author_type === "agent";
@@ -229,6 +237,8 @@ export function toMessage(m: WireMessage, users: Map<Id, User>): Message {
     citations: m.citations.map((c) => toCitation(c, m.workspace_id)),
     replyCount: 0,
     reactions: toReactions(m.reactions),
+    keyUsed: toKeyUsed(m, users),
+    myFeedback: m.my_feedback,
     createdAt: time(m.created_at),
     editedAt: timeOrNull(m.edited_at),
     deletedAt: timeOrNull(m.deleted_at),

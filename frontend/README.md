@@ -60,7 +60,11 @@ How it connects:
 - The backend's `FRONTEND_ORIGIN` must be this site's address (CORS and invite links).
 - The live connection sends the access token as its first message, then `resubscribe` when a channel or private chat is new.
 
-Not in the backend yet, and hidden or simplified here: leaving channels (everyone is in every public channel), retrying and rating answers, linking GitHub to an existing account, and showing whose key answered. Only admins can list workspace keys, so members without their own key see "No API key yet" even when a workspace key will answer.
+Good to know:
+
+- Everyone in a workspace can read its public channels, but must join to post. New people start in the first public channel.
+- Any channel member can retry a failed answer; it runs with their own access and keys.
+- Only admins see workspace keys. Members only see which provider they can fall back to (`GET /workspaces/:id/keys/shared`).
 
 ## Where things are
 

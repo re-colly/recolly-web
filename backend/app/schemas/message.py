@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -41,6 +41,15 @@ class MessageUpdate(BaseModel):
     body: str = Field(min_length=1, max_length=8000)
 
 
+class FeedbackUpdate(BaseModel):
+    rating: Literal["up", "down"] | None
+
+
+class KeyUsed(BaseModel):
+    owner: Literal["user", "workspace"]
+    provider: str
+
+
 class MessageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -55,6 +64,8 @@ class MessageOut(BaseModel):
     citations: list[dict[str, Any]]
     reactions: list[ReactionOut] = Field(default_factory=list)
     status: str
+    key_used: KeyUsed | None = None
+    my_feedback: str | None = None
     edited_at: datetime | None
     deleted_at: datetime | None
     created_at: datetime

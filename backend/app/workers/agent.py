@@ -13,6 +13,7 @@ async def _run(
     scope_id: UUID,
     message_id: UUID,
     asker_id: UUID,
+    reply_id: UUID | None = None,
 ) -> None:
     try:
         await run_agent_job(
@@ -22,6 +23,7 @@ async def _run(
                 scope_id=scope_id,
                 message_id=message_id,
                 asker_id=asker_id,
+                reply_id=reply_id,
             )
         )
     finally:
@@ -36,6 +38,7 @@ def run_agent_job_sync(
     scope_id: str,
     message_id: str,
     asker_id: str,
+    reply_id: str | None = None,
 ) -> None:
     asyncio.run(
         _run(
@@ -44,5 +47,6 @@ def run_agent_job_sync(
             UUID(scope_id),
             UUID(message_id),
             UUID(asker_id),
+            UUID(reply_id) if reply_id else None,
         )
     )

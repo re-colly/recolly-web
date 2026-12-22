@@ -4,9 +4,9 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { api, FEATURES } from "@/lib/api";
+import { api } from "@/lib/api";
 import type { Citation } from "@/lib/contract";
-import { useMe, useMessages } from "@/lib/queries";
+import { useMe, useMessages, useAnswerActions, useChannels } from "@/lib/queries";
 import { useUi } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,9 +51,12 @@ function CitationView({ c }: { c: Citation }) {
   );
 }
 
-function ThreadView({ channelId, rootId }: { channelId: string; rootId: string }) {
+function ThreadView({ workspaceId, channelId, rootId }: { workspaceId: string; channelId: string; rootId: string }) {
   const { data } = useMessages(channelId);
   const { data: me } = useMe();
+  const answers = useAnswerActions(channelId);
+  const { data: channels } = useChannels(workspaceId);
+  const canPost = channels?.find((c) => c.id === channelId)?.isMember ?? true;
   const send = useMutation({
     mutationFn: (body: string) => api.sendMessage(channelId, { clientId: crypto.randomUUID(), body, threadRootId: rootId }),
   });
@@ -76,14 +79,19 @@ function ThreadView({ channelId, rootId }: { channelId: string; rootId: string }
           <MessageItem
             key={m.id}
             m={fromMessage(m, me)}
-            onRetry={FEATURES.retryAnswer ? () => void api.retryMessage(m.id) : undefined}
+            onRetry={() => void answers.retry(m.id)}
+            onRate={(r) => void answers.rate(m.id, r)}
             onReact={(e, mine) => void (mine ? api.removeReaction(m.id, e) : api.addReaction(m.id, e))}
             onEdit={(b) => api.editMessage(m.id, b)}
             onDelete={() => api.deleteMessage(m.id)}
           />
         ))}
       </div>
-      <Composer placeholder="Reply in thread" onSend={(b) => send.mutateAsync(b)} autoFocus />
+      {canPost ? (
+        <Composer placeholder="Reply in thread" onSend={(b) => send.mutateAsync(b)} autoFocus />
+      ) : (
+        <p className="border-t border-line px-4 py-3 text-center text-sm text-muted">Join the channel to reply.</p>
+      )}
     </div>
   );
 }
@@ -146,7 +154,7 @@ export function ContextPanel({ workspaceId }: { workspaceId: string }) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {panel.kind === "citation" && <CitationView c={panel.citation} />}
-        {panel.kind === "thread" && <ThreadView key={panel.rootId} channelId={panel.channelId} rootId={panel.rootId} />}
+        {panel.kind === "thread" && <ThreadView workspaceId={workspaceId} key={panel.rootId} channelId={panel.channelId} rootId={panel.rootId} />}
         {panel.kind === "search" && <SearchView workspaceId={workspaceId} initial={panel.query} />}
       </div>
     </aside>

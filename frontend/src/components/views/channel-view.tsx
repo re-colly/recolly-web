@@ -4,8 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Hash, Lock, Settings2 } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { api, FEATURES, realtime } from "@/lib/api";
-import { qk, useChannels, useLoadOlder, useMe, useMessages } from "@/lib/queries";
+import { api, realtime } from "@/lib/api";
+import { qk, useAnswerActions, useChannels, useLoadOlder, useMe, useMessages } from "@/lib/queries";
 import type { Channel, Message } from "@/lib/contract";
 import { useUi } from "@/lib/store";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ export function ChannelView() {
   const { data: channels } = useChannels(workspaceId);
   const { data: messages, isLoading } = useMessages(channelId);
   const { data: me } = useMe();
+  const answers = useAnswerActions(channelId);
   const older = useLoadOlder(channelId);
   const setActiveChannelId = useUi((s) => s.setActiveChannelId);
   useEffect(() => {
@@ -89,11 +90,11 @@ export function ChannelView() {
         loading={isLoading}
         empty={<EmptyState title={`This is the start of #${channel?.name ?? ""}`} body="Say hello, or mention @agent to ask a question about your team's code and decisions." />}
         onReply={(id) => openPanel({ kind: "thread", channelId, rootId: id })}
-        onRetry={FEATURES.retryAnswer ? (id) => void api.retryMessage(id) : undefined}
+        onRetry={(id) => void answers.retry(id)}
         onReact={(id, emoji, mine) => void (mine ? api.removeReaction(id, emoji) : api.addReaction(id, emoji))}
         onEdit={(id, body) => api.editMessage(id, body)}
         onDelete={(id) => api.deleteMessage(id)}
-        onRate={FEATURES.rateAnswer ? (id, r) => void api.rateMessage(id, r) : undefined}
+        onRate={(id, r) => void answers.rate(id, r)}
         hasMore={older.hasMore}
         onLoadOlder={older.loadOlder}
       />

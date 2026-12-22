@@ -10,7 +10,7 @@ from app.api.deps import WorkspaceContext, require_workspace_role
 from app.core.db import get_session
 from app.models.provider_key import ProviderKey
 from app.models.workspace import Workspace
-from app.schemas.keys import KeyCreate, KeyOut
+from app.schemas.keys import KeyCreate, KeyOut, SharedKeyOut
 from app.services.key_vault import encrypt_key, validate_key
 from app.services.workspaces import workspace_settings
 
@@ -110,3 +110,26 @@ async def destroy(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
     await session.delete(row)
     await session.commit()
+
+
+@router.get("/workspaces/{workspace_id}/keys/shared", response_model=list[SharedKeyOut])
+async def shared(
+    ctx: WorkspaceContext = Depends(require_workspace_role()),
+    session: AsyncSession = Depends(get_session),
+) -> list[SharedKeyOut]:
+    """Which workspace keys members can fall back to, without any part of the key."""
+    settings = workspace_settings(await _workspace(ctx.workspace_id, session))
+    rows = await session.scalars(
+        select(ProviderKey)
+        .where(
+            ProviderKey.owner_type == "workspace",
+            ProviderKey.workspace_id == ctx.workspace_id,
+            ProviderKey.provider.in_(settings["allowed_providers"]),
+        )
+        .order_by(ProviderKey.created_at)
+    )
+    return [
+        SharedKeyOut(provider=row.provider, tier=row.tier)
+        for row in rows
+        if row.tier == "paid" or settings["allow_free_tier_keys"]
+    ]

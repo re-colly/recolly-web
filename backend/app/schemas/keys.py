@@ -12,6 +12,11 @@ class KeyCreate(BaseModel):
     tier: str = Field(default="free", pattern="^(free|paid)$")
 
 
+class SharedKeyOut(BaseModel):
+    provider: str
+    tier: str
+
+
 class KeyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

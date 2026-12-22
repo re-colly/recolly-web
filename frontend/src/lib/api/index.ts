@@ -11,9 +11,6 @@ import { getSocketToken } from "./session";
  */
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS !== "false";
 
-/** Actions the real backend does not have yet. The UI hides them. */
-export const FEATURES = { leaveChannel: USE_MOCKS, retryAnswer: USE_MOCKS, rateAnswer: USE_MOCKS, linkGithub: USE_MOCKS };
-
 let realtimeInstance: RealtimeClient;
 let apiInstance: ApiClient;
 

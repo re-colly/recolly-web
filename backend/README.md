@@ -128,6 +128,12 @@ proposals run synchronously in the request.
   `RUN_JOBS_INLINE=false`, streaming `message.delta` and `message.completed`
   events into the requesting channel.
 
+- Channel membership: `POST /channels/{id}/join` and `/leave`. Public channels are readable
+  by the whole workspace, but posting, sharing and PR reviews need membership.
+- Agent answers: `POST /messages/{id}/retry` for failed ones, `PUT /messages/{id}/feedback`
+  with `{"rating": "up" | "down" | null}`, and `key_used` on the message.
+- `GET /workspaces/{id}/keys/shared` tells members which providers they can fall back to.
+- `POST /auth/github/link` starts linking GitHub to the signed-in account.
 - For the web app: `GET /channels/{id}/messages?latest=true` and `?before=<id>` page
   back from the newest message, `GET /auth/github?redirect=true` goes straight to
   GitHub, and `POST /private-conversations/{id}/share/preview` shows the redacted text.

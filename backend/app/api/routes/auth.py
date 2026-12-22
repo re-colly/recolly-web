@@ -21,6 +21,7 @@ from app.services.auth import (
     authenticate_user,
     issue_access_token,
     issue_refresh_token,
+    link_github_user,
     normalize_email,
     revoke_refresh_token,
     rotate_refresh_token,
@@ -171,12 +172,8 @@ async def me(user: User = Depends(get_current_user)) -> UserOut:
     return UserOut.model_validate(user)
 
 
-@router.get("/github", response_model=None)
-async def github_start(response: Response, redirect: bool = False):
-    state = create_oauth_state()
+def _set_state_cookie(response: Response, state: str) -> None:
     settings = get_settings()
-    if redirect:
-        response = RedirectResponse(authorize_url(state), status_code=status.HTTP_303_SEE_OTHER)
     response.set_cookie(
         key=GITHUB_STATE_COOKIE,
         value=state,
@@ -186,7 +183,23 @@ async def github_start(response: Response, redirect: bool = False):
         samesite="lax",
         path="/auth/github",
     )
+
+
+@router.get("/github", response_model=None)
+async def github_start(response: Response, redirect: bool = False):
+    state = create_oauth_state()
+    if redirect:
+        response = RedirectResponse(authorize_url(state), status_code=status.HTTP_303_SEE_OTHER)
+    _set_state_cookie(response, state)
     return response if redirect else {"url": authorize_url(state)}
+
+
+@router.post("/github/link")
+async def github_link(response: Response, user: User = Depends(get_current_user)) -> dict[str, str]:
+    """Start linking GitHub to the signed-in account; send the browser to the url."""
+    state = create_oauth_state(link_user_id=user.id)
+    _set_state_cookie(response, state)
+    return {"url": authorize_url(state)}
 
 
 @router.get("/github/callback")
@@ -200,7 +213,7 @@ async def github_callback(
     if not cookie_state or not hmac.compare_digest(cookie_state, state):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid state")
     try:
-        decode_oauth_state(state)
+        link_user_id = decode_oauth_state(state)
     except jwt.PyJWTError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="invalid state"
@@ -208,6 +221,16 @@ async def github_callback(
     try:
         access_token = await exchange_code(code)
         github_user = await fetch_github_user(access_token)
+        if link_user_id is not None:
+            linked = await link_github_user(session, link_user_id, github_user)
+            await session.commit()
+            outcome = "linked" if linked else "taken"
+            redirect = RedirectResponse(
+                url=f"{get_settings().frontend_origin}/settings/account?github={outcome}",
+                status_code=status.HTTP_303_SEE_OTHER,
+            )
+            redirect.delete_cookie(key=GITHUB_STATE_COOKIE, path="/auth/github")
+            return redirect
         user = await upsert_github_user(session, github_user)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None

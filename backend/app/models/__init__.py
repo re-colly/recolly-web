@@ -6,7 +6,7 @@ from app.models.membership import Membership
 from app.models.memory import MemoryItem
 from app.models.message import Message, PrivateConversation, PrivateMessage, Share
 from app.models.provider_key import ProviderKey
-from app.models.reaction import ChannelRead, MessageReaction
+from app.models.reaction import ChannelRead, MessageFeedback, MessageReaction
 from app.models.refresh_token import RefreshToken
 from app.models.repository import (
     GitHubInstallation,
@@ -29,6 +29,7 @@ __all__ = [
     "Invite",
     "Membership",
     "MemoryItem",
+    "MessageFeedback",
     "MessageReaction",
     "Message",
     "PrivateConversation",

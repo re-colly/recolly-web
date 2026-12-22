@@ -3,12 +3,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { api, FEATURES } from "@/lib/api";
+import { api } from "@/lib/api";
 import type { Channel } from "@/lib/contract";
 import { qk } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/misc";
 
 export function ChannelSettingsDialog({ channel, open, onClose }: { channel: Channel; open: boolean; onClose: () => void }) {
   const [name, setName] = useState(channel.name);
@@ -32,6 +33,7 @@ export function ChannelSettingsDialog({ channel, open, onClose }: { channel: Cha
   });
   return (
     <Dialog open={open} onClose={onClose} title={`#${channel.name} settings`}>
+      {(update.error ?? leave.error) && <Notice tone="danger" className="mb-4">{(update.error ?? leave.error)!.message}</Notice>}
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -54,7 +56,7 @@ export function ChannelSettingsDialog({ channel, open, onClose }: { channel: Cha
         </Field>
         <div className="flex items-center justify-between gap-2 pt-2">
           <div className="flex gap-1">
-            {FEATURES.leaveChannel && channel.isMember && (
+            {channel.isMember && (
               <Button type="button" variant="ghost" loading={leave.isPending} onClick={() => leave.mutate()}>
                 Leave
               </Button>

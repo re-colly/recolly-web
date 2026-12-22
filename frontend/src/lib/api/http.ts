@@ -1,7 +1,7 @@
 import type { Id, Message, Page, Share, SharePreview, UsageReport, User } from "@/lib/contract";
 import { realtimeSubscriptions } from "@/lib/realtime";
 import { ApiRequestError, type ApiClient } from "./client";
-import { refreshSession, req, setAccessToken } from "./session";
+import { getSocketToken, refreshSession, req, setAccessToken } from "./session";
 import {
   memberUser,
   toChannel,
@@ -36,8 +36,6 @@ const qs = (o: Record<string, string | number | boolean | undefined>) => {
   const s = p.toString();
   return s ? `?${s}` : "";
 };
-
-const notYet = (what: string) => Promise.reject(new ApiRequestError("not_found", `${what} isn't available yet.`));
 
 // ---------- What the backend leaves out of its answers ----------
 let myId: Id | null = null;
@@ -101,12 +99,8 @@ async function getWorkspace(id: Id) {
   return toWorkspace(await req<WireWorkspace>("GET", `/workspaces/${id}`));
 }
 
-async function readChannel(c: WireChannel) {
-  return toChannel(c, (await (people.get(c.workspace_id) ?? loadPeople(c.workspace_id))).size);
-}
-
 async function createChannel(ws: Id, body: { name: string; visibility: "public" | "restricted" }) {
-  const channel = await readChannel(await req<WireChannel>("POST", `/workspaces/${ws}/channels`, body));
+  const channel = toChannel(await req<WireChannel>("POST", `/workspaces/${ws}/channels`, body));
   await realtimeSubscriptions.ensure([channel.id]);
   return channel;
 }
@@ -151,7 +145,12 @@ export const httpApi: ApiClient = {
     resetSession();
   },
   githubSignInUrl: () => "/auth/github?redirect=true",
-  linkGithubAccount: () => notYet("Linking GitHub to an existing account"),
+  linkGithubAccount: async () => {
+    // /auth/* requests don't renew the access token by themselves.
+    await getSocketToken();
+    window.location.href = (await req<{ url: string }>("POST", "/auth/github/link")).url;
+    return new Promise(() => {}); // the page navigates away
+  },
 
   listWorkspaces: async () => (await req<WireWorkspace[]>("GET", "/workspaces")).map(toWorkspace),
   getWorkspace,
@@ -186,25 +185,24 @@ export const httpApi: ApiClient = {
   },
 
   listChannels: async (ws) => {
-    const [channels, unread, users] = await Promise.all([
+    const [channels, unread] = await Promise.all([
       req<WireChannel[]>("GET", `/workspaces/${ws}/channels`),
       req<WireUnread[]>("GET", `/workspaces/${ws}/unread`),
-      people.get(ws) ?? loadPeople(ws),
     ]);
     void realtimeSubscriptions.ensure(channels.map((c) => c.id));
-    return channels.map((c) => toChannel(c, users.size, unread.find((u) => u.channel_id === c.id)));
+    return channels.map((c) => toChannel(c, unread.find((u) => u.channel_id === c.id)));
   },
   createChannel,
   updateChannel: async (id, patch) =>
-    readChannel(
+    toChannel(
       await req<WireChannel>("PATCH", `/channels/${id}`, {
         name: patch.name,
         visibility: patch.visibility,
         archived: patch.archivedAt === undefined ? undefined : patch.archivedAt !== null,
       }),
     ),
-  joinChannel: async (id) => readChannel(await req<WireChannel>("GET", `/channels/${id}`)),
-  leaveChannel: () => notYet("Leaving a channel"),
+  joinChannel: async (id) => toChannel(await req<WireChannel>("POST", `/channels/${id}/join`)),
+  leaveChannel: async (id) => toChannel(await req<WireChannel>("POST", `/channels/${id}/leave`)),
 
   listMessages: async (ch, o = {}): Promise<Page<Message>> => {
     const limit = o.limit ?? 30;
@@ -227,7 +225,7 @@ export const httpApi: ApiClient = {
         thread_root_id: b.threadRootId,
       }),
     ),
-  retryMessage: () => notYet("Retrying an answer"),
+  retryMessage: async (id) => readOne(await req<WireMessage>("POST", `/messages/${id}/retry`)),
   editMessage: async (id, body) => readOne(await req<WireMessage>("PATCH", `/messages/${id}`, { body })),
   deleteMessage: (id) => req("DELETE", `/messages/${id}`),
   addReaction: async (id, emoji) => {
@@ -244,7 +242,7 @@ export const httpApi: ApiClient = {
     await req("DELETE", reactionPath(m, emoji));
     return reloadReactions(m);
   },
-  rateMessage: () => notYet("Rating an answer"),
+  rateMessage: async (id, rating) => readOne(await req<WireMessage>("PUT", `/messages/${id}/feedback`, { rating })),
 
   listPrivateConversations: async (ws) => {
     const list = await req<WireConversation[]>("GET", `/workspaces/${ws}/private-conversations`);
@@ -281,9 +279,10 @@ export const httpApi: ApiClient = {
     try {
       return (await req<WireKey[]>("GET", `/workspaces/${ws}/keys`)).map((k) => toKey(k, "workspace"));
     } catch (e) {
-      // Only admins may list them.
-      if (e instanceof ApiRequestError && e.code === "forbidden") return [];
-      throw e;
+      if (!(e instanceof ApiRequestError) || e.code !== "forbidden") throw e;
+      // Members only learn which providers they can fall back to.
+      const shared = await req<Pick<WireKey, "provider" | "tier">[]>("GET", `/workspaces/${ws}/keys/shared`);
+      return shared.map((k, i) => ({ id: `shared-${i}`, provider: k.provider, tier: k.tier, last4: "", createdAt: "", owner: "workspace" as const }));
     }
   },
   addWorkspaceKey: async (ws, body) => toKey(await req<WireKey>("POST", `/workspaces/${ws}/keys`, body), "workspace"),
