@@ -327,6 +327,7 @@ export function ReposView() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const { data: repos, isLoading } = useRepos(workspaceId);
   const openPanel = useUi((s) => s.openPanel);
+  const result = useSearchParams().get("github"); // set when GitHub sends the admin back here
   const install = useMutation({
     mutationFn: () => api.githubInstallUrl(workspaceId),
     onSuccess: (url) => {
@@ -341,6 +342,9 @@ export function ReposView() {
       <PageHeader title="GitHub" subtitle="Read-only access to the repositories you choose" />
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-6 p-4 py-6">
+          {result === "connected" && <Notice tone="accent">GitHub is connected. Recolly is reading your repositories now.</Notice>}
+          {result === "taken" && <Notice tone="danger">That GitHub account is already connected to another Recolly workspace.</Notice>}
+          {result === "failed" && <Notice tone="danger">Recolly couldn&apos;t connect to GitHub. Please try again.</Notice>}
           <Card
             title="Connected repositories"
             description="Recolly can read code, READMEs, issues, pull requests and commit messages. It can never write, commit or open pull requests."
@@ -370,6 +374,7 @@ export function ReposView() {
                 ))}
               </ul>
             )}
+            {install.error && <Notice tone="danger">{install.error.message}</Notice>}
             <Button onClick={() => install.mutate()} loading={install.isPending}>
               {repos?.length ? "Add or remove repositories" : "Connect GitHub"}
             </Button>

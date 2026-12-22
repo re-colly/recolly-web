@@ -7,8 +7,10 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
+import pytest
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.core.db import set_request_context
 from app.models.repository import (
     GitHubInstallation,
@@ -17,8 +19,14 @@ from app.models.repository import (
     RepositoryWorkspace,
 )
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.services.github_app import GitHubVerificationError
 from app.services.github_indexer import RepoEntry, index_repository, should_index
+
+
+@pytest.fixture(autouse=True)
+def github_app_slug(monkeypatch):
+    monkeypatch.setattr(get_settings(), "github_app_slug", "recolly-test")
 
 
 async def _connect_repo(session, seeded_workspace, installation_id=42, repo_id=99):
@@ -91,7 +99,9 @@ async def test_install_url_and_callback_link_installation(
     assert member.status_code == 403
 
     callback = await client.get(f"/github/callback?installation_id=123&state={state}")
-    assert callback.status_code == 200, callback.text
+    assert callback.status_code == 303
+    back = f"/w/{seeded_workspace.id}/settings/repos?github=connected"
+    assert callback.headers["location"].endswith(back)
     row = await session.scalar(
         select(GitHubInstallation).where(GitHubInstallation.installation_id == 123)
     )
@@ -126,10 +136,8 @@ async def test_callback_syncs_selected_repositories_when_app_configured(
     monkeypatch.setattr("app.api.routes.github.enqueue_index", fake_enqueue)
 
     callback = await client.get(f"/github/callback?installation_id=777&state={state}")
-    assert callback.status_code == 200, callback.text
-    repository_ids = callback.json()["repository_ids"]
-    assert len(repository_ids) == 1
-    assert queued == repository_ids
+    assert callback.headers["location"].endswith("?github=connected")
+    assert len(queued) == 1
 
     from app.core.db import set_request_context
 
@@ -141,6 +149,7 @@ async def test_callback_syncs_selected_repositories_when_app_configured(
     assert repository is not None
     assert repository.full_name == "acme/synced"
     assert repository.default_branch == "trunk"
+    assert queued == [str(repository.id)]
     mapping = await session.scalar(
         select(RepositoryWorkspace).where(RepositoryWorkspace.repository_id == repository.id)
     )
@@ -254,7 +263,44 @@ async def test_callback_rejects_unverifiable_installation(
 
     monkeypatch.setattr("app.api.routes.github.verify_installation", reject)
     response = await client.get(f"/github/callback?installation_id=321&state={state}")
-    assert response.status_code == 400
+    assert response.headers["location"].endswith("?github=failed")
+
+
+async def test_callback_without_a_valid_state_goes_to_the_app(client):
+    for query in ("installation_id=321&setup_action=update", "installation_id=321&state=bad"):
+        response = await client.get(f"/github/callback?{query}")
+        assert response.status_code == 303
+        assert response.headers["location"].endswith("/app")
+
+
+async def test_callback_when_installation_belongs_to_another_workspace(
+    client, session, seeded_workspace, auth_headers
+):
+    await set_request_context(session, user_id=seeded_workspace.owner_id)
+    other = Workspace(name="Other", owner_id=seeded_workspace.owner_id)
+    session.add(other)
+    await session.flush()
+    session.add(GitHubInstallation(workspace_id=other.id, installation_id=888))
+    await session.commit()
+    started = await client.get(
+        f"/workspaces/{seeded_workspace.id}/github/install-url",
+        headers=auth_headers(seeded_workspace.owner_id),
+    )
+    state = parse_qs(urlparse(started.json()["url"]).query)["state"][0]
+    response = await client.get(f"/github/callback?installation_id=888&state={state}")
+    assert response.headers["location"].endswith("?github=taken")
+
+
+async def test_install_url_explains_when_github_is_not_set_up(
+    client, seeded_workspace, auth_headers, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "github_app_slug", "")
+    response = await client.get(
+        f"/workspaces/{seeded_workspace.id}/github/install-url",
+        headers=auth_headers(seeded_workspace.owner_id),
+    )
+    assert response.status_code == 409
+    assert "set up" in response.json()["detail"]
 
 
 async def test_connect_repository_rejects_repo_outside_installation(

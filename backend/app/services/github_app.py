@@ -79,9 +79,7 @@ def decode_install_state(state: str) -> dict[str, str]:
 
 
 def install_url(state: str) -> str:
-    settings = get_settings()
-    slug = settings.github_app_slug or settings.github_app_id
-    return f"https://github.com/apps/{slug}/installations/new?state={state}"
+    return f"https://github.com/apps/{get_settings().github_app_slug}/installations/new?state={state}"
 
 
 async def installation_token(installation_id: int) -> str:

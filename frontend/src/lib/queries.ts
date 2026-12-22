@@ -32,7 +32,13 @@ export const useMembers = (ws: Id) => useQuery({ queryKey: qk.members(ws), query
 export const useChannels = (ws: Id) => useQuery({ queryKey: qk.channels(ws), queryFn: () => api.listChannels(ws) });
 export const useConversations = (ws: Id) =>
   useQuery({ queryKey: qk.conversations(ws), queryFn: () => api.listPrivateConversations(ws) });
-export const useRepos = (ws: Id) => useQuery({ queryKey: qk.repos(ws), queryFn: () => api.listRepositories(ws) });
+/** Checks again every few seconds while a repository is still being read. */
+export const useRepos = (ws: Id) =>
+  useQuery({
+    queryKey: qk.repos(ws),
+    queryFn: () => api.listRepositories(ws),
+    refetchInterval: (q) => (q.state.data?.some((r) => r.status === "indexing" || r.status === "queued") ? 5000 : false),
+  });
 export const useDecisions = (ws: Id) => useQuery({ queryKey: qk.decisions(ws), queryFn: () => api.listDecisions(ws) });
 export const useMyKeys = () => useQuery({ queryKey: qk.myKeys, queryFn: () => api.listMyKeys() });
 
