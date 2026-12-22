@@ -8,7 +8,7 @@ import httpx
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import WorkspaceContext, get_current_user, require_workspace_role
@@ -24,6 +24,7 @@ from app.schemas.github import (
     PullRequestOut,
     RepositoryCreate,
     RepositoryOut,
+    RepositoryRemovedOut,
     ReviewRequest,
 )
 from app.schemas.message import MessageOut
@@ -36,6 +37,7 @@ from app.services.github_app import (
     github_app_configured,
     install_url,
     list_installation_repositories,
+    uninstall_app,
     verify_installation,
     verify_repository_in_installation,
     verify_webhook,
@@ -223,14 +225,14 @@ async def read_repository_again(
 
 
 @router.delete(
-    "/workspaces/{workspace_id}/repositories/{repository_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
+    "/workspaces/{workspace_id}/repositories/{repository_id}", response_model=RepositoryRemovedOut
 )
 async def disconnect_repository(
     repository_id: UUID,
     ctx: WorkspaceContext = Depends(require_workspace_role("owner", "admin")),
     session: AsyncSession = Depends(get_session),
-) -> None:
+) -> RepositoryRemovedOut:
+    """Forget a repository. Removing an installation's last one also uninstalls the app."""
     repository = await session.scalar(
         select(Repository).where(
             Repository.id == repository_id, Repository.workspace_id == ctx.workspace_id
@@ -238,8 +240,31 @@ async def disconnect_repository(
     )
     if repository is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="repository not found")
+    installation_id = repository.installation_id
     await remove_repository(session, repository)
+    others = await session.scalar(
+        select(func.count())
+        .select_from(Repository)
+        .where(
+            Repository.workspace_id == ctx.workspace_id,
+            Repository.installation_id == installation_id,
+        )
+    )
+    link = await session.scalar(
+        select(GitHubInstallation).where(
+            GitHubInstallation.workspace_id == ctx.workspace_id,
+            GitHubInstallation.installation_id == installation_id,
+        )
+    )
     await session.commit()
+    # Only an installation that this workspace connected may be uninstalled from here.
+    if others or link is None:
+        return RepositoryRemovedOut(uninstalled=None)
+    uninstalled = await uninstall_app(installation_id)
+    if uninstalled:
+        await session.execute(delete(GitHubInstallation).where(GitHubInstallation.id == link.id))
+        await session.commit()
+    return RepositoryRemovedOut(uninstalled=uninstalled)
 
 
 async def _repository_for_user(

@@ -24,7 +24,12 @@ from app.models.repository import (
 )
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.github_app import GitHubAppSetupError, GitHubVerificationError, app_jwt
+from app.services.github_app import (
+    GitHubAppSetupError,
+    GitHubVerificationError,
+    app_jwt,
+    uninstall_app,
+)
 from app.services.github_indexer import RepoEntry, index_repository, should_index
 
 
@@ -733,7 +738,7 @@ async def test_admin_can_remove_a_repository(
     member = await client.delete(path, headers=auth_headers(seeded_workspace.member_id))
     assert member.status_code == 403
     owner = await client.delete(path, headers=auth_headers(seeded_workspace.owner_id))
-    assert owner.status_code == 204
+    assert owner.json() == {"uninstalled": None}
     assert await _connected_github_ids(session, seeded_workspace) == set()
     again = await client.delete(path, headers=auth_headers(seeded_workspace.owner_id))
     assert again.status_code == 404
@@ -796,3 +801,47 @@ async def test_a_saved_ai_key_that_cannot_be_opened_does_not_stop_reading(
     monkeypatch.setattr("app.services.github_indexer.GitHubClient", FakeClient)
     await index_repository(repository.id)
     assert await _repository_memory(session, seeded_workspace)
+
+
+@pytest.mark.parametrize("works", [True, False])
+async def test_removing_the_last_repository_uninstalls_the_app(
+    client, session, seeded_workspace, auth_headers, monkeypatch, works
+):
+    session.add(GitHubInstallation(workspace_id=seeded_workspace.id, installation_id=42))
+    first = await _connect_repo(session, seeded_workspace, repo_id=99)
+    last = await _connect_repo(session, seeded_workspace, repo_id=100)
+    uninstalled: list[int] = []
+
+    async def fake_uninstall(installation_id: int) -> bool:
+        uninstalled.append(installation_id)
+        return works
+
+    monkeypatch.setattr("app.api.routes.github.uninstall_app", fake_uninstall)
+    headers = auth_headers(seeded_workspace.owner_id)
+    base = f"/workspaces/{seeded_workspace.id}/repositories"
+    response = await client.delete(f"{base}/{first.id}", headers=headers)
+    assert response.json() == {"uninstalled": None}
+    assert uninstalled == []
+
+    response = await client.delete(f"{base}/{last.id}", headers=headers)
+    assert response.json() == {"uninstalled": works}
+    assert uninstalled == [42]
+    assert await _connected_github_ids(session, seeded_workspace) == set()
+    link = await session.scalar(
+        select(GitHubInstallation).where(GitHubInstallation.installation_id == 42)
+    )
+    assert (link is None) == works
+
+
+@pytest.mark.parametrize(("status_code", "done"), [(204, True), (404, True), (500, False)])
+async def test_uninstall_asks_github_to_delete_the_installation(monkeypatch, status_code, done):
+    calls: list[str] = []
+
+    async def fake_delete(self, url, **kwargs):
+        calls.append(url)
+        return httpx.Response(status_code, request=httpx.Request("DELETE", url))
+
+    monkeypatch.setattr("app.services.github_app.app_jwt", lambda: "token")
+    monkeypatch.setattr(httpx.AsyncClient, "delete", fake_delete)
+    assert await uninstall_app(42) is done
+    assert calls[0].endswith("/app/installations/42")

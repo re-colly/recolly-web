@@ -161,6 +161,7 @@ export interface WireKey {
 }
 export interface WireRepository {
   id: Id;
+  installation_id: number;
   full_name: string;
   default_branch: string;
   status: string;
@@ -361,6 +362,7 @@ export const toKey = (k: WireKey, owner: ProviderKey["owner"]): ProviderKey => (
 
 export const toRepository = (r: WireRepository): Repository => ({
   id: r.id,
+  installationId: r.installation_id,
   fullName: r.full_name,
   defaultBranch: r.default_branch,
   status: r.status === "indexed" ? "ready" : r.status.startsWith("failed") ? "failed" : r.status === "indexing" ? "indexing" : "queued",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import time
 from typing import Any
 
@@ -9,6 +10,8 @@ import httpx
 import jwt
 
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 INSTALL_STATE_PURPOSE = "github_install"
 
@@ -131,6 +134,27 @@ async def verify_installation(installation_id: int) -> None:
         response.raise_for_status()
     except (httpx.HTTPError, RuntimeError) as exc:
         raise GitHubVerificationError("could not verify GitHub installation") from exc
+
+
+async def uninstall_app(installation_id: int) -> bool:
+    """Uninstall the app from GitHub, which ends its access. False if GitHub didn't do it."""
+    settings = get_settings()
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.delete(
+                f"{settings.github_api_base_url.rstrip('/')}/app/installations/{installation_id}",
+                headers={
+                    "Authorization": f"Bearer {app_jwt()}",
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                },
+            )
+        if response.status_code != 404:  # 404: it was already uninstalled
+            response.raise_for_status()
+    except (httpx.HTTPError, GitHubAppSetupError):
+        logger.warning("could not uninstall installation %s", installation_id, exc_info=True)
+        return False
+    return True
 
 
 async def list_installation_repositories(installation_id: int) -> list[dict[str, Any]]:

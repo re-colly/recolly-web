@@ -563,6 +563,7 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
     async removeRepository(wsId, repoId) {
       await wait();
       db.repos[wsId] = (db.repos[wsId] ?? []).filter((r) => r.id !== repoId);
+      return { uninstalled: db.repos[wsId].length === 0 ? true : null };
     },
     async githubInstallUrl() {
       await wait();
