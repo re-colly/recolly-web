@@ -35,6 +35,10 @@ class RepositoryOut(BaseModel):
     created_at: datetime
 
 
+class RepositoryRemovedOut(BaseModel):
+    uninstalled: bool | None  # null: the app stays, because other repositories still use it
+
+
 class PullRequestOut(BaseModel):
     number: int
     title: str

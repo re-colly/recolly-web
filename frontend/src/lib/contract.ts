@@ -280,6 +280,8 @@ export interface Share {
 // ---------- GitHub (F11, F12) ----------
 export interface Repository {
   id: Id;
+  /** The GitHub App installation it came from. */
+  installationId: number;
   fullName: string;
   defaultBranch: string;
   status: "queued" | "indexing" | "ready" | "failed";
@@ -289,7 +291,8 @@ export interface Repository {
   documentsRead: number;
 }
 // POST /workspaces/:id/repositories/:repositoryId/index -> Repository (admins: read it again)
-// DELETE /workspaces/:id/repositories/:repositoryId (admins: remove it and what was read)
+// DELETE /workspaces/:id/repositories/:repositoryId -> { uninstalled } (admins: remove it and what was read;
+//   the last one of an installation also uninstalls the GitHub App, null when others are left)
 // POST /workspaces/:id/github/install -> { installUrl: string }
 // GET  /workspaces/:id/repositories -> Repository[]
 

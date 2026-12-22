@@ -234,8 +234,8 @@ export const seedPrivateMessages: PrivateMessage[] = [
 
 export const seedRepos: Record<string, Repository[]> = {
   ws_acme: [
-    { id: "r_api", fullName: "acme/api", defaultBranch: "main", status: "ready", documentsRead: 214 },
-    { id: "r_web", fullName: "acme/web", defaultBranch: "main", status: "indexing", documentsRead: 60 },
+    { id: "r_api", installationId: 1, fullName: "acme/api", defaultBranch: "main", status: "ready", documentsRead: 214 },
+    { id: "r_web", installationId: 1, fullName: "acme/web", defaultBranch: "main", status: "indexing", documentsRead: 60 },
   ],
   ws_hack: [],
 };

@@ -360,6 +360,7 @@ export function ReposView() {
       return qc.invalidateQueries({ queryKey: qk.repos(workspaceId) });
     },
   });
+  const isLast = removing && !repos?.some((r) => r.id !== removing.id && r.installationId === removing.installationId);
   const isReading = repos?.some((r) => r.status === "indexing" || r.status === "queued");
   const statusTone = { ready: "accent", indexing: "warn", queued: "neutral", failed: "danger" } as const;
 
@@ -420,6 +421,10 @@ export function ReposView() {
               </ul>
             )}
             {reread.error && <Notice tone="danger">{reread.error.message}</Notice>}
+            {remove.data?.uninstalled === true && <Notice tone="accent">Removed, and the Recolly app is uninstalled from GitHub.</Notice>}
+            {remove.data?.uninstalled === false && (
+              <Notice tone="danger">Removed here, but GitHub didn&apos;t uninstall the Recolly app. Uninstall it in your GitHub settings, under Applications.</Notice>
+            )}
             {install.error && <Notice tone="danger">{install.error.message}</Notice>}
             <Button onClick={() => install.mutate()} loading={install.isPending}>
               {repos?.length ? "Add or remove repositories" : "Connect GitHub"}
@@ -427,7 +432,10 @@ export function ReposView() {
           </Card>
           <Dialog open={!!removing} onClose={() => setRemoving(null)} title="Remove this repository?">
             <p className="text-sm text-muted">
-              Recolly will forget everything it read from <span className="font-mono text-ink">{removing?.fullName}</span>. Your code on GitHub is never touched. To end Recolly&apos;s access as well, use &quot;Add or remove repositories&quot;.
+              Recolly will forget everything it read from <span className="font-mono text-ink">{removing?.fullName}</span>. Your code on GitHub is never touched.{" "}
+              {isLast
+                ? "It is the last repository from this GitHub account, so the Recolly app is also uninstalled there."
+                : "To end Recolly's access as well, use \"Add or remove repositories\"."}
             </p>
             {remove.error && <Notice tone="danger">{remove.error.message}</Notice>}
             <div className="mt-4 flex justify-end gap-2">
