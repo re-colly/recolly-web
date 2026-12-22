@@ -16,6 +16,7 @@ export function MessageList({
   onEdit,
   onDelete,
   onRate,
+  onSaveDecision,
   header,
   hasMore,
   onLoadOlder,
@@ -29,6 +30,7 @@ export function MessageList({
   onEdit?: (id: string, body: string) => Promise<unknown>;
   onDelete?: (id: string) => Promise<unknown>;
   onRate?: (id: string, rating: "up" | "down" | null) => void;
+  onSaveDecision?: (id: string) => void;
   header?: React.ReactNode;
   hasMore?: boolean;
   onLoadOlder?: () => Promise<void>;
@@ -52,7 +54,7 @@ export function MessageList({
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const last = messages.at(-1);
-  const lastLen = `${last?.id}:${last?.body.length}:${messages.length > 0}`;
+  const lastLen = `${last?.id}:${last?.body.length}:${messages.length > 0}:${!!last?.alert}`;
 
   useEffect(() => {
     const el = ref.current;
@@ -96,6 +98,7 @@ export function MessageList({
             onEdit={onEdit ? (b) => onEdit(m.id, b) : undefined}
             onDelete={onDelete ? () => onDelete(m.id) : undefined}
             onRate={onRate && m.isAgent ? (r) => onRate(m.id, r) : undefined}
+            onSaveDecision={onSaveDecision && m.status === "complete" ? () => onSaveDecision(m.id) : undefined}
           />
         ))
       )}

@@ -16,12 +16,14 @@ class WorkspaceSettings(BaseModel):
     )
     allow_free_tier_keys: bool = True
     default_share_scope: ShareScope = "channel"
+    decision_alerts: bool = True
 
 
 class WorkspaceSettingsUpdate(BaseModel):
     allowed_providers: list[ProviderName] | None = Field(default=None, min_length=1)
     allow_free_tier_keys: bool | None = None
     default_share_scope: ShareScope | None = None
+    decision_alerts: bool | None = None
 
 
 class WorkspaceCreate(BaseModel):

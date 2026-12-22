@@ -1,5 +1,6 @@
 import { ApiRequestError, type ApiClient } from "@/lib/api/client";
-import type { Citation, Message, PrivateMessage, User } from "@/lib/contract";
+import type { Citation, Decision, DecisionAlert, MapEdge, MapNode, Message, PrivateMessage, User } from "@/lib/contract";
+import { MOCK_SIGNED_OUT_KEY } from "@/lib/api/demo";
 import type { FakeRealtime } from "@/lib/realtime";
 import * as seed from "./seed";
 
@@ -8,6 +9,7 @@ import * as seed from "./seed";
  * Try these in the UI:
  * - mention @agent in a channel to see a streamed reply with citations
  * - include "rate limit" in the question to see the rate-limit error
+ * - say "let's use Postgres LISTEN/NOTIFY" to see an earlier decision pointed out
  * - delete all your keys, then mention @agent, to see the no-key error
  * - log in with wrong@example.com to see a login error
  */
@@ -21,6 +23,7 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
     conversations: structuredClone(seed.seedConversations),
     privateMessages: structuredClone(seed.seedPrivateMessages),
     repos: structuredClone(seed.seedRepos),
+    decisions: structuredClone(seed.seedDecisions),
     keys: structuredClone(seed.seedKeys),
     workspaceKeys: {} as Record<string, import("@/lib/contract").ProviderKey[]>,
   };
@@ -29,9 +32,37 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
   const id = (p: string) => `${p}_${++seq}`;
   const now = () => new Date().toISOString();
   const wait = (ms = 200) => new Promise((r) => setTimeout(r, ms));
-  const AUTH_KEY = "recolly-mock-signed-out";
-  const signedIn = () => typeof window === "undefined" || localStorage.getItem(AUTH_KEY) !== "1";
+  const signedIn = () => typeof window === "undefined" || localStorage.getItem(MOCK_SIGNED_OUT_KEY) !== "1";
   const notFound = (what: string) => new ApiRequestError("not_found", `${what} not found.`);
+
+  const canSee = (chId: string) => db.channels.some((c) => c.id === chId && (c.visibility === "public" || c.isMember));
+  const wsOf = (chId: string) => db.channels.find((c) => c.id === chId)?.workspaceId ?? "";
+  const decisionsChanged = () => rt.push({ type: "decisions.changed" });
+
+  // ---------- "We already decided this" ----------
+  const conflicts: { id: string; words: RegExp; reason: string }[] = [
+    { id: "d_redis", words: /listen\s*\/\s*notify|postgres|(drop|replace|instead of|remove) redis/i, reason: "Your message suggests Postgres for live chat, but the team picked Redis because the API runs on several instances." },
+    { id: "d_cookies", words: /local ?storage/i, reason: "Your message mentions localStorage, but the team keeps login sessions in httpOnly cookies." },
+  ];
+  function findAlert(m: Message): DecisionAlert | null {
+    const wsId = wsOf(m.channelId);
+    if (!db.workspaces.find((w) => w.id === wsId)?.settings.decisionAlerts || /@agent\b|\?\s*$/i.test(m.body)) return null;
+    for (const c of conflicts) {
+      const d = db.decisions[wsId]?.find((x) => x.id === c.id && x.status === "confirmed");
+      if (d && c.words.test(m.body)) {
+        return { decisionId: d.id, title: d.title, channelId: d.channelId, sourceMessageId: d.sourceMessageIds[0] ?? null, decidedAt: d.confirmedAt!, reason: c.reason };
+      }
+    }
+    return null;
+  }
+  function checkDecisions(m: Message) {
+    setTimeout(() => {
+      const alert = findAlert(m);
+      if (!alert && !m.alert) return;
+      m.alert = alert;
+      rt.push({ type: "message.alert", messageId: m.id, alert });
+    }, 1200);
+  }
 
   // ---------- Fake agent ----------
   function draftAnswer(question: string): { body: string; citations: Citation[] } {
@@ -111,7 +142,7 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
       if (email.toLowerCase() === "wrong@example.com") {
         throw new ApiRequestError("unauthorized", "That email and password don't match.");
       }
-      localStorage.removeItem(AUTH_KEY);
+      localStorage.removeItem(MOCK_SIGNED_OUT_KEY);
       return me;
     },
     async signup({ email, displayName }) {
@@ -121,11 +152,11 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
       }
       me.displayName = displayName || me.displayName;
       me.email = email;
-      localStorage.removeItem(AUTH_KEY);
+      localStorage.removeItem(MOCK_SIGNED_OUT_KEY);
       return me;
     },
     async logout() {
-      localStorage.setItem(AUTH_KEY, "1");
+      localStorage.setItem(MOCK_SIGNED_OUT_KEY, "1");
     },
     githubSignInUrl: () => "/login?github=mock",
     async linkGithubAccount() {
@@ -147,7 +178,7 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
     },
     async createWorkspace(name) {
       await wait(300);
-      const ws = { id: id("ws"), name, iconUrl: null, myRole: "owner" as const, settings: { allowedProviders: ["gemini" as const, "groq" as const], allowFreeTierKeys: true, defaultShareTarget: "channel" as const } };
+      const ws = { id: id("ws"), name, iconUrl: null, myRole: "owner" as const, settings: { allowedProviders: ["gemini" as const, "groq" as const], allowFreeTierKeys: true, defaultShareTarget: "channel" as const, decisionAlerts: true } };
       db.workspaces.push(ws);
       db.members[ws.id] = [{ user: me, role: "owner", joinedAt: now() }];
       db.channels.push({ id: id("ch"), workspaceId: ws.id, name: "general", visibility: "public", archivedAt: null, unreadCount: 0, lastReadMessageId: null, isMember: true, memberCount: 1 });
@@ -266,6 +297,7 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
         setTimeout(() => rt.push({ type: "message.created", message: { ...reply } }), 150);
         void streamAgent(reply.id, chId, body.body, (p) => Object.assign(reply, p));
       }
+      checkDecisions(m);
       return m;
     },
     async retryMessage(msgId) {
@@ -286,6 +318,7 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
       if (m.author.type !== "user" || m.author.user.id !== me.id) throw new ApiRequestError("forbidden", "You can only edit your own messages.");
       Object.assign(m, { body, editedAt: now() });
       rt.push({ type: "message.updated", message: structuredClone(m) });
+      checkDecisions(m);
       return m;
     },
     async deleteMessage(msgId) {
@@ -326,6 +359,133 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
       m.myFeedback = rating;
       rt.push({ type: "message.updated", message: structuredClone(m) });
       return m;
+    },
+
+    async listThread(chId, rootId) {
+      await wait();
+      const list = db.messages.filter((m) => m.channelId === chId && (m.id === rootId || m.threadRootId === rootId));
+      if (!list.some((m) => m.id === rootId)) throw notFound("Message");
+      return list.sort((a, b) => Number(!!a.threadRootId) - Number(!!b.threadRootId) || a.createdAt.localeCompare(b.createdAt));
+    },
+    async dismissAlert(msgId) {
+      await wait(80);
+      const m = db.messages.find((x) => x.id === msgId);
+      if (m) m.alert = null;
+    },
+    async explainAnswer(_wsId, msgId, where) {
+      await wait();
+      const m = where === "private" ? db.privateMessages.find((x) => x.id === msgId) : db.messages.find((x) => x.id === msgId);
+      if (!m) throw notFound("Message");
+      const restricted = "channelId" in m && db.channels.find((c) => c.id === m.channelId)?.visibility === "restricted";
+      const sources = m.citations.map((c) => ({ ...c, used: true }));
+      if (sources.some((c) => c.url?.includes("m_b2"))) {
+        sources.push({
+          ref: `S${sources.length + 1}`, kind: "message", title: "#backend, Tolu Ade", url: "/w/ws_acme/c/ch_backend?thread=m_b02",
+          snippet: "In an httpOnly cookie set by the API. Never in localStorage, because any script on the page could read it there.", used: false,
+        });
+      }
+      return {
+        recorded: true,
+        audience: where === "private" ? "private_chat" : restricted ? "restricted_channel" : "public_channel",
+        recentMessages: "channelId" in m
+          ? db.messages.filter((x) => x.channelId === m.channelId && x.createdAt < m.createdAt).length
+          : db.privateMessages.filter((x) => x.conversationId === m.conversationId && x.createdAt < m.createdAt).length,
+        sources,
+        hiddenSources: 0,
+        provider: null,
+        model: null,
+      };
+    },
+
+    // ---------- Decisions ----------
+    async listDecisions(wsId) {
+      await wait();
+      return (db.decisions[wsId] ?? [])
+        .filter((d) => canSee(d.channelId))
+        .sort((a, b) => (b.confirmedAt ?? b.createdAt).localeCompare(a.confirmedAt ?? a.createdAt));
+    },
+    async proposeDecision(chId, messageIds) {
+      await wait();
+      const texts = messageIds.map((i) => db.messages.find((m) => m.id === i)?.body ?? "").map((t) => t.replace(/```[\s\S]*?```|[*`]|<[@#]\w+>/g, "").trim());
+      const d: Decision = {
+        id: id("d"), channelId: chId, title: "", summary: "", status: "pending", proposedBy: me.id, confirmedBy: null,
+        sourceMessageIds: messageIds, createdAt: now(), confirmedAt: null,
+      };
+      (db.decisions[wsOf(chId)] ??= []).push(d);
+      decisionsChanged();
+      setTimeout(() => {
+        const text = texts.filter(Boolean).join(" ") || "Shared code";
+        Object.assign(d, { status: "proposed", title: text.split(/(?<=[.?!])\s/)[0]!.replace(/\.$/, "").slice(0, 80), summary: text.slice(0, 400) });
+        decisionsChanged();
+      }, 1800);
+    },
+    async createDecision(chId, body) {
+      await wait();
+      const d: Decision = {
+        id: id("d"), channelId: chId, ...body, status: "proposed", proposedBy: me.id, confirmedBy: null, sourceMessageIds: [], createdAt: now(), confirmedAt: null,
+      };
+      (db.decisions[wsOf(chId)] ??= []).push(d);
+      return d;
+    },
+    async confirmDecision({ id: dId, channelId }) {
+      await wait();
+      const d = db.decisions[wsOf(channelId)]?.find((x) => x.id === dId);
+      if (!d) throw notFound("Decision");
+      return Object.assign(d, { status: "confirmed", confirmedBy: me.id, confirmedAt: now() });
+    },
+    async deleteDecision({ id: dId, channelId }) {
+      await wait();
+      const wsId = wsOf(channelId);
+      db.decisions[wsId] = (db.decisions[wsId] ?? []).filter((d) => d.id !== dId);
+    },
+
+    // ---------- Catch-up, memory map, voice notes ----------
+    async catchUpOnChannel(_wsId, chId) {
+      await wait(1200);
+      const ready = seed.seedCatchUps[chId];
+      if (ready) return ready;
+      const posts = db.messages.filter((m) => m.channelId === chId);
+      const people = new Set(posts.flatMap((m) => (m.author.type === "user" ? [m.author.user.displayName] : [])));
+      return { body: `${posts.length} ${posts.length === 1 ? "message" : "messages"} here, from ${[...people].join(", ") || "nobody yet"}.`, citations: [], sourceCount: posts.length, writtenByAi: false };
+    },
+    async catchUpOnRepository(_wsId, repoId) {
+      await wait(1200);
+      return seed.seedCatchUps[repoId] ?? { body: "This repository hasn't been read yet.", citations: [], sourceCount: 0, writtenByAi: false };
+    },
+    async getMemoryMap(wsId) {
+      await wait(300);
+      const channels = db.channels.filter((c) => c.workspaceId === wsId && canSee(c.id) && !c.archivedAt);
+      const edges = new Map<string, MapEdge>();
+      const link = (source: string, target: string, kind: MapEdge["kind"]) => {
+        const e = edges.get(`${source} ${target}`);
+        if (e) e.weight += 1;
+        else edges.set(`${source} ${target}`, { source, target, kind, weight: 1 });
+      };
+      for (const m of db.messages) {
+        if (!channels.some((c) => c.id === m.channelId)) continue;
+        if (m.author.type === "user") link(`person:${m.author.user.id}`, `channel:${m.channelId}`, "posted");
+        else for (const r of db.repos[wsId] ?? []) if (m.citations.some((c) => c.url?.includes(r.fullName))) link(`channel:${m.channelId}`, `repository:${r.id}`, "cited");
+      }
+      const decided = (db.decisions[wsId] ?? []).filter((d) => d.status === "confirmed" && canSee(d.channelId));
+      for (const d of decided) {
+        link(`decision:${d.id}`, `channel:${d.channelId}`, "decided_in");
+        for (const p of new Set([d.proposedBy, d.confirmedBy])) if (p) link(`person:${p}`, `decision:${d.id}`, "took_part");
+      }
+      const weight = (nodeId: string) => [...edges.values()].reduce((n, e) => (e.source === nodeId || e.target === nodeId ? n + e.weight : n), 0);
+      const node = (kind: MapNode["kind"], rawId: string, label: string) => ({ id: `${kind}:${rawId}`, kind, label, weight: Math.max(1, weight(`${kind}:${rawId}`)) });
+      return {
+        nodes: [
+          ...channels.map((c) => node("channel", c.id, c.name)),
+          ...decided.map((d) => node("decision", d.id, d.title)),
+          ...(db.members[wsId] ?? []).map((m) => node("person", m.user.id, m.user.displayName)).filter((n) => weight(n.id) > 0),
+          ...(db.repos[wsId] ?? []).map((r) => node("repository", r.id, r.fullName)),
+        ],
+        edges: [...edges.values()],
+      };
+    },
+    async transcribe() {
+      await wait(900);
+      return "This is a sample transcript. In a real workspace, your own words appear here.";
     },
 
     // ---------- Private chat ----------
@@ -458,7 +618,7 @@ export function createMockApi(rt: FakeRealtime): ApiClient {
           kind: "message" as const,
           title: `#${db.channels.find((c) => c.id === m.channelId)?.name}, ${m.author.type === "agent" ? "Recolly" : m.author.user.displayName}`,
           snippet: m.body.slice(0, 160),
-          url: `/w/${wsId}/c/${m.channelId}`,
+          url: `/w/${wsId}/c/${m.channelId}?thread=${m.id}`,
         }));
     },
   };

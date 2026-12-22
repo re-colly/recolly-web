@@ -70,5 +70,20 @@ class GroqProvider:
                         if text:
                             yield TextDelta(text=text, provider=self.name)
 
+    async def transcribe(self, audio: bytes) -> str:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                f"{self.base_url}/audio/transcriptions",
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                files={"file": ("voice.wav", audio, "audio/wav")},
+                data={"model": get_settings().groq_transcribe_model, "response_format": "json"},
+            )
+        if response.status_code != 200:
+            raise ProviderError(
+                _classify_status(response.status_code),  # type: ignore[arg-type]
+                f"groq returned {response.status_code}",
+            )
+        return str(response.json().get("text", "")).strip()
+
     async def embed(self, texts: list[str]) -> list[list[float]]:
         raise ProviderError("fatal", "Groq does not provide embeddings")

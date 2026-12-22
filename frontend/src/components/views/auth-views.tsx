@@ -3,8 +3,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiRequestError } from "@/lib/api";
+import { isDemo, leaveDemo } from "@/lib/api/demo";
 import { qk, useMe } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -184,6 +185,10 @@ export function AuthCard({
   showcase?: Showcase;
   wide?: boolean;
 }) {
+  // Real sign-ins and keys must never be typed into the demo's pretend backend.
+  useEffect(() => {
+    if (isDemo()) leaveDemo(window.location.href);
+  }, []);
   const panel =
     showcase === "key" ? (
       <BrandPanel

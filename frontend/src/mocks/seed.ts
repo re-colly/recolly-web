@@ -1,5 +1,7 @@
 import type {
+  CatchUp,
   Channel,
+  Decision,
   Member,
   Message,
   PrivateConversation,
@@ -28,14 +30,14 @@ export const seedWorkspaces: Workspace[] = [
     name: "Acme team",
     iconUrl: null,
     myRole: "owner",
-    settings: { allowedProviders: ["gemini", "groq"], allowFreeTierKeys: true, defaultShareTarget: "channel" },
+    settings: { allowedProviders: ["gemini", "groq"], allowFreeTierKeys: true, defaultShareTarget: "channel", decisionAlerts: true },
   },
   {
     id: "ws_hack",
     name: "Hackathon crew",
     iconUrl: null,
     myRole: "member",
-    settings: { allowedProviders: ["groq"], allowFreeTierKeys: true, defaultShareTarget: "channel" },
+    settings: { allowedProviders: ["groq"], allowFreeTierKeys: true, defaultShareTarget: "channel", decisionAlerts: true },
   },
 ];
 
@@ -108,6 +110,15 @@ export const seedMessages: Message[] = [
     reactions: [{ emoji: "🎉", userIds: ["u_sam", "u_ife"] }],
   }),
   msg("m_g2", "ch_general", ife, "Hi all, I joined this week. Where should I start? <@u_tolu>", 60 * 24 * 2),
+  msg("m_g3", "ch_general", sam, "Should we ship every Thursday, so Friday is free for fixes?", 60 * 26, {
+    replyCount: 1,
+    reactions: [{ emoji: "👍", userIds: ["u_tolu", "u_ife"] }],
+  }),
+  msg("m_g3r1", "ch_general", tolu, "Works for me. Thursday it is.", 60 * 25, { threadRootId: "m_g3" }),
+  msg("m_b01", "ch_backend", ife, "Where should the web app keep the login session?", 60 * 24 * 9),
+  msg("m_b02", "ch_backend", tolu, "In an httpOnly cookie set by the API. Never in localStorage, because any script on the page could read it there.", 60 * 24 * 9 - 12, {
+    reactions: [{ emoji: "👍", userIds: ["u_sam", "u_me"] }],
+  }),
   msg("m_b1", "ch_backend", sam, "Should we use Redis or Postgres LISTEN/NOTIFY for chat fan-out?", 60 * 24 * 5),
   msg(
     "m_b2",
@@ -147,6 +158,59 @@ export const seedMessages: Message[] = [
   msg("m_r1", "ch_random", ife, "Anyone up for lunch?", 60 * 2),
   msg("m_x1", "ch_leads", tolu, "Hiring plan draft is in the doc.", 60 * 24),
 ];
+
+export const seedDecisions: Record<string, Decision[]> = {
+  ws_acme: [
+    {
+      id: "d_thursday", channelId: "ch_general", title: "Ship every Thursday",
+      summary: "The team releases every Thursday, so Friday is free to fix anything that breaks.",
+      status: "proposed", proposedBy: "u_sam", confirmedBy: null, sourceMessageIds: ["m_g3", "m_g3r1"], createdAt: ago(60 * 24), confirmedAt: null,
+    },
+    {
+      id: "d_redis", channelId: "ch_backend", title: "Use Redis for live chat, not Postgres",
+      summary: "Live chat goes through Redis pub/sub. The API runs on several instances, and Postgres LISTEN/NOTIFY is awkward with pooled connections.",
+      status: "confirmed", proposedBy: "u_tolu", confirmedBy: "u_sam", sourceMessageIds: ["m_b2", "m_b2r1", "m_b2r2"], createdAt: ago(60 * 24 * 4), confirmedAt: ago(60 * 24 * 4),
+    },
+    {
+      id: "d_cookies", channelId: "ch_backend", title: "Keep login sessions in httpOnly cookies",
+      summary: "The API sets the session in an httpOnly cookie. Sessions never go in localStorage, because any script on the page could read them there.",
+      status: "confirmed", proposedBy: "u_ife", confirmedBy: "u_tolu", sourceMessageIds: ["m_b02"], createdAt: ago(60 * 24 * 9 - 20), confirmedAt: ago(60 * 24 * 9 - 30),
+    },
+  ],
+  ws_hack: [],
+};
+
+/** Pretend AI summaries. Anything not listed here gets a plain list of facts. */
+export const seedCatchUps: Record<string, CatchUp> = {
+  ch_backend: {
+    body: "**Decided**\n\n- Live chat uses Redis pub/sub instead of Postgres LISTEN/NOTIFY, because the API runs on several instances [S1].\n\n**What happened**\n\n- PR #18 adds the Redis publisher, and Sam shared its publish helper [S2] [S3].\n- Ifeoma asked why Redis was picked, and Recolly answered from the original chat.\n\n**Still open**\n\n- Nothing is waiting for an answer.",
+    citations: [
+      { ref: "S1", kind: "decision", title: "Use Redis for live chat, not Postgres", url: "/w/ws_acme/decisions?focus=d_redis", snippet: "Live chat goes through Redis pub/sub." },
+      { ref: "S2", kind: "message", title: "#backend, Tolu Ade", url: "/w/ws_acme/c/ch_backend?thread=m_b2r2", snippet: "PR #18 is up." },
+      { ref: "S3", kind: "message", title: "#backend, Sam Kim", url: "/w/ws_acme/c/ch_backend?thread=m_b3", snippet: "Here is the publish helper from the PR" },
+    ],
+    sourceCount: 7,
+    writtenByAi: true,
+  },
+  ch_general: {
+    body: "**What happened**\n\n- Ifeoma joined and asked where to start [S1].\n- Sam suggested shipping every Thursday, and Tolu agreed [S2].\n\n**Still open**\n\n- The Thursday release day still needs someone to confirm it.\n- Nobody has answered Ifeoma yet.",
+    citations: [
+      { ref: "S1", kind: "message", title: "#general, Ifeoma Nwosu", url: "/w/ws_acme/c/ch_general?thread=m_g2", snippet: "Hi all, I joined this week. Where should I start?" },
+      { ref: "S2", kind: "message", title: "#general, Sam Kim", url: "/w/ws_acme/c/ch_general?thread=m_g3", snippet: "Should we ship every Thursday, so Friday is free for fixes?" },
+    ],
+    sourceCount: 5,
+    writtenByAi: true,
+  },
+  r_api: {
+    body: "**What it does**\n\n- The API behind the Acme chat app. It saves messages, then sends them to everyone online [S1].\n\n**Recent work**\n\n- PR #18 moved live updates to Redis [S2].\n\n**Start here**\n\n- Read `src/realtime/publish.ts` to see how a message reaches other people [S1].",
+    citations: [
+      { ref: "S1", kind: "file", title: "src/realtime/publish.ts L1-12", url: "https://github.com/acme/api/blob/main/src/realtime/publish.ts", snippet: "export async function publish(channelId, event) { … }" },
+      { ref: "S2", kind: "pr", title: "PR #18: Add Redis pub/sub fan-out", url: "https://github.com/acme/api/pull/18", snippet: "Adds a Redis publisher in the API and a subscriber per instance." },
+    ],
+    sourceCount: 14,
+    writtenByAi: true,
+  },
+};
 
 export const seedConversations: Record<string, PrivateConversation[]> = {
   ws_acme: [

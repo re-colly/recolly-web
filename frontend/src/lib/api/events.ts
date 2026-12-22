@@ -1,14 +1,16 @@
 import type { Id } from "@/lib/contract";
 import type { FrameReader } from "@/lib/realtime";
 import { readMessages, rememberReactions } from "./http";
-import { toCitation, toErrorReason, toReactions, type WireMessage, type WireReaction } from "./wire";
+import { toAlert, toCitation, toErrorReason, toReactions, type WireAlert, type WireMessage, type WireReaction } from "./wire";
 
 type Frame =
   | { type: "message.created" | "message.updated" | "message.completed"; message: WireMessage }
   | { type: "message.delta"; message_id: Id; delta: string }
   | { type: "message.deleted"; message: { id: Id; channel_id: Id } }
   | { type: "message.reaction"; message_id: Id; reactions: WireReaction[] }
-  | { type: "agent.error"; message_id: Id | null; reason: string; detail: string }
+  | { type: "agent.error"; message_id?: Id | null; decision_id?: Id; reason: string; detail: string }
+  | { type: "message.alert"; message_id: Id; alert: WireAlert | null }
+  | { type: "decision.proposed" | "decision.confirmed" | "decision.deleted" }
   | { type: "typing"; channel_id?: Id; user_id: Id; typing: boolean };
 
 const errorDetail = {
@@ -45,10 +47,17 @@ export const readFrame: FrameReader = async (raw) => {
       return { type: "message.reactions", messageId: f.message_id, reactions };
     }
     case "agent.error": {
-      if (!f.message_id) return null;
       const reason = toErrorReason(f.reason);
+      if (f.decision_id) return { type: "decision.failed", reason, detail: errorDetail[reason] };
+      if (!f.message_id) return null;
       return { type: "agent.error", messageId: f.message_id, reason, detail: errorDetail[reason] };
     }
+    case "message.alert":
+      return { type: "message.alert", messageId: f.message_id, alert: f.alert && toAlert(f.alert) };
+    case "decision.proposed":
+    case "decision.confirmed":
+    case "decision.deleted":
+      return { type: "decisions.changed" };
     case "typing":
       return f.typing && f.channel_id ? { type: "typing", channelId: f.channel_id, userId: f.user_id } : null;
     default:

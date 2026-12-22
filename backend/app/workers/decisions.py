@@ -104,6 +104,7 @@ async def generate_decision_proposal(
                 channel_id,
                 {
                     "type": "agent.error",
+                    "decision_id": str(decision_id),
                     "scope_type": "channel",
                     "scope_id": str(channel_id),
                     "reason": reason,

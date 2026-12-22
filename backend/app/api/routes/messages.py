@@ -8,9 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.core.db import get_session
 from app.models.user import User
+from app.schemas.explain import ExplanationOut
 from app.schemas.message import FeedbackUpdate, MessageCreate, MessageOut, MessageUpdate
 from app.services.channels import ChannelError, assert_channel_access
+from app.services.decision_alerts import alert_map, dismiss_alert, publish_alert
 from app.services.events import publish_event
+from app.services.explain import explain_message
 from app.services.messages import (
     MessageError,
     delete_message,
@@ -108,6 +111,7 @@ async def index(
     before: UUID | None = Query(default=None),
     latest: bool = Query(default=False),
     thread_root_id: UUID | None = Query(default=None),
+    include_root: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
@@ -122,6 +126,7 @@ async def index(
             thread_root_id=thread_root_id,
             before=before,
             latest=latest,
+            include_root=include_root,
         )
     except (ChannelError, MessageError) as exc:
         raise _error(exc) from None
@@ -133,11 +138,18 @@ async def index(
     ratings = await feedback_map(
         session, message_ids=[message.id for message in messages], user_id=user.id
     )
+    alerts = await alert_map(
+        session,
+        workspace_id=channel.workspace_id,
+        message_ids=[message.id for message in messages],
+        user_id=user.id,
+    )
     return [
         MessageOut.model_validate(message).model_copy(
             update={
                 "reactions": reactions.get(message.id, []),
                 "my_feedback": ratings.get(message.id),
+                "alert": alerts.get(message.id),
             }
         )
         for message in messages
@@ -264,3 +276,32 @@ async def feedback(
     return MessageOut.model_validate(message).model_copy(
         update={"reactions": reactions, "my_feedback": payload.rating}
     )
+
+
+@router.delete("/messages/{message_id}/alert", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_alert(
+    message_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """Dismiss a "you already decided this" note, for everyone."""
+    try:
+        message = await dismiss_alert(session, message_id=message_id, user_id=user.id)
+    except (ChannelError, MessageError) as exc:
+        await session.rollback()
+        raise _error(exc) from None
+    await session.commit()
+    await publish_alert(message, None)
+
+
+@router.get("/messages/{message_id}/explanation", response_model=ExplanationOut)
+async def explanation(
+    message_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> ExplanationOut:
+    """What the agent looked at for this answer."""
+    try:
+        return await explain_message(session, message_id=message_id, user_id=user.id)
+    except (ChannelError, MessageError) as exc:
+        raise _error(exc) from None

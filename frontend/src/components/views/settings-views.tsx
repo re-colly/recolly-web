@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Copy, FolderGit2, KeyRound, Trash2 } from "lucide-react";
+import { ArrowLeft, Copy, FolderGit2, History, KeyRound, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import { api, ApiRequestError, USE_MOCKS } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import type { AddKeyBody, KeyTier, Provider, ProviderKey, Role } from "@/lib/contract";
 import { qk, useMe, useMembers, useMyKeys, useRepos, useWorkspace, useWorkspaceKeys } from "@/lib/queries";
+import { useUi } from "@/lib/store";
 import { formatTime } from "@/lib/utils";
 import { useRequireAuth } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/app-shell";
@@ -325,6 +326,7 @@ export function MembersView() {
 export function ReposView() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const { data: repos, isLoading } = useRepos(workspaceId);
+  const openPanel = useUi((s) => s.openPanel);
   const install = useMutation({
     mutationFn: () => api.githubInstallUrl(workspaceId),
     onSuccess: (url) => {
@@ -358,6 +360,11 @@ export function ReposView() {
                         {r.defaultBranch} · {r.lastIndexedAt ? `indexed at ${formatTime(r.lastIndexedAt)}` : "first index in progress"}
                       </p>
                     </div>
+                    {r.status === "ready" && (
+                      <Button size="sm" variant="secondary" onClick={() => openPanel({ kind: "catch-up", of: "repository", id: r.id, name: r.fullName })}>
+                        <History size={13} /> Catch me up
+                      </Button>
+                    )}
                     <Badge tone={statusTone[r.status]}>{r.status}</Badge>
                   </li>
                 ))}
@@ -412,6 +419,17 @@ export function WorkspaceSettingsView() {
               <span>
                 Block free tier keys
                 <span className="block text-xs text-muted">Recommended for private repositories, because free tier providers may use chats for training.</span>
+              </span>
+            </label>
+          </Card>
+          <Card title="Decision reminders">
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={s.decisionAlerts} onChange={() => save.mutate({ decisionAlerts: !s.decisionAlerts })} className="mt-0.5 accent-[var(--accent)]" />
+              <span>
+                Point out messages that go against a decision
+                <span className="block text-xs text-muted">
+                  Recolly compares new messages with your confirmed decisions. This uses the workspace key, or the writer&apos;s own key if there isn&apos;t one.
+                </span>
               </span>
             </label>
           </Card>

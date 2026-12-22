@@ -85,12 +85,16 @@ async def list_messages(
     thread_root_id: UUID | None = None,
     before: UUID | None = None,
     latest: bool = False,
+    include_root: bool = False,
 ) -> list[Message]:
     """Messages oldest first. ``before`` or ``latest`` pages back from the newest."""
     await set_request_context(session, workspace_id=channel.workspace_id)
     conditions = [Message.channel_id == channel.id, Message.deleted_at.is_(None)]
     if thread_root_id is not None:
-        conditions.append(Message.thread_root_id == thread_root_id)
+        in_thread = Message.thread_root_id == thread_root_id
+        conditions.append(
+            or_(in_thread, Message.id == thread_root_id) if include_root else in_thread
+        )
     if after is not None:
         cursor = await session.scalar(
             select(Message).where(Message.id == after, Message.channel_id == channel.id)
@@ -172,9 +176,7 @@ async def delete_message(session: AsyncSession, *, message_id: UUID, user_id: UU
 
 async def start_retry(session: AsyncSession, *, message_id: UUID, user_id: UUID) -> Message:
     """Reset a failed channel answer so the agent can try again for this person."""
-    await clear_workspace_context(session)
-    await set_request_context(session, user_id=user_id)
-    channel_id = await _channel_of(session, message_id, user_id)
+    channel_id = await find_message_channel(session, message_id, user_id)
     channel = await assert_channel_access(session, channel_id, user_id)
     if channel.archived_at is not None:
         raise MessageError(409, "channel is archived")
@@ -203,6 +205,7 @@ async def start_retry(session: AsyncSession, *, message_id: UUID, user_id: UUID)
     message.body = ""
     message.citations = []
     message.key_used = None
+    message.trace = None
     message.status = "streaming"
     await session.flush()
     return message
@@ -211,9 +214,7 @@ async def start_retry(session: AsyncSession, *, message_id: UUID, user_id: UUID)
 async def rate_message(
     session: AsyncSession, *, message_id: UUID, user_id: UUID, rating: str | None
 ) -> Message:
-    await clear_workspace_context(session)
-    await set_request_context(session, user_id=user_id)
-    channel_id = await _channel_of(session, message_id, user_id)
+    channel_id = await find_message_channel(session, message_id, user_id)
     channel = await assert_channel_access(session, channel_id, user_id)
     message = await session.scalar(
         select(Message).where(
@@ -248,8 +249,10 @@ async def rate_message(
     return message
 
 
-async def _channel_of(session: AsyncSession, message_id: UUID, user_id: UUID) -> UUID:
+async def find_message_channel(session: AsyncSession, message_id: UUID, user_id: UUID) -> UUID:
     """Find a message's channel among the workspaces this person belongs to."""
+    await clear_workspace_context(session)
+    await set_request_context(session, user_id=user_id)
     workspace_ids = (
         await session.scalars(select(Membership.workspace_id).where(Membership.user_id == user_id))
     ).all()

@@ -36,6 +36,19 @@ async def visible_channel_ids(
     return set(rows.scalars().all())
 
 
+async def shared_channel_ids(
+    session: AsyncSession, workspace_id: UUID, channel_id: UUID
+) -> set[UUID]:
+    """Channels that everyone who can read ``channel_id`` can read too."""
+    rows = await session.scalars(
+        select(Channel.id).where(
+            Channel.workspace_id == workspace_id,
+            or_(Channel.visibility == "public", Channel.id == channel_id),
+        )
+    )
+    return set(rows.all())
+
+
 async def create_channel(
     session: AsyncSession,
     *,

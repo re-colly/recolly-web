@@ -9,6 +9,8 @@ export type PanelState =
   | { kind: "citation"; citation: Citation }
   | { kind: "thread"; channelId: Id; rootId: Id }
   | { kind: "search"; query: string }
+  | { kind: "explain"; messageId: Id; where: "channel" | "private" }
+  | { kind: "catch-up"; of: "channel" | "repository"; id: Id; name: string }
   | null;
 
 
@@ -31,6 +33,10 @@ interface UiState {
   typing: Record<Id, Record<Id, number>>;
   markTyping: (channelId: Id, userId: Id) => void;
   clearTyping: (channelId: Id, userId: Id) => void;
+
+  /** Why the AI could not write up a decision, shown on the Decisions page. */
+  decisionError: string | null;
+  setDecisionError: (detail: string | null) => void;
 
   /** Agent errors from the socket, by message id, so the reply can show them. */
   agentErrors: Record<Id, { reason: AgentErrorReason; detail: string }>;
@@ -67,6 +73,9 @@ export const useUi = create<UiState>((set) => ({
       delete ch[userId];
       return { typing: { ...s.typing, [channelId]: ch } };
     }),
+
+  decisionError: null,
+  setDecisionError: (decisionError) => set({ decisionError }),
 
   agentErrors: {},
   setAgentError: (id, e) =>

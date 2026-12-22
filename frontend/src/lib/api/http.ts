@@ -1,11 +1,14 @@
-import type { Id, Message, Page, Share, SharePreview, UsageReport, User } from "@/lib/contract";
+import type { Id, MemoryMap, Message, Page, Share, SharePreview, UsageReport, User } from "@/lib/contract";
 import { realtimeSubscriptions } from "@/lib/realtime";
 import { ApiRequestError, type ApiClient } from "./client";
 import { getSocketToken, refreshSession, req, setAccessToken } from "./session";
 import {
   memberUser,
+  toCatchUp,
   toChannel,
   toConversation,
+  toDecision,
+  toExplanation,
   toInvite,
   toKey,
   toMessage,
@@ -15,8 +18,11 @@ import {
   toSearchResult,
   toUser,
   toWorkspace,
+  type WireCatchUp,
   type WireChannel,
   type WireConversation,
+  type WireDecision,
+  type WireExplanation,
   type WireKey,
   type WireMember,
   type WireMessage,
@@ -165,6 +171,7 @@ export const httpApi: ApiClient = {
         allowed_providers: patch.allowedProviders,
         allow_free_tier_keys: patch.allowFreeTierKeys,
         default_share_scope: patch.defaultShareTarget,
+        decision_alerts: patch.decisionAlerts,
       }),
     ),
   listMembers: async (ws) => {
@@ -243,6 +250,25 @@ export const httpApi: ApiClient = {
     return reloadReactions(m);
   },
   rateMessage: async (id, rating) => readOne(await req<WireMessage>("PUT", `/messages/${id}/feedback`, { rating })),
+
+  listThread: async (ch, rootId) =>
+    readMessages(await req<WireMessage[]>("GET", `/channels/${ch}/messages${qs({ thread_root_id: rootId, include_root: true })}`)),
+  dismissAlert: (id) => req("DELETE", `/messages/${id}/alert`),
+  explainAnswer: async (ws, id, where) =>
+    toExplanation(await req<WireExplanation>("GET", `/${where === "private" ? "private-messages" : "messages"}/${id}/explanation`), ws),
+
+  listDecisions: async (ws) => (await req<WireDecision[]>("GET", `/workspaces/${ws}/decisions`)).map(toDecision),
+  proposeDecision: async (ch, messageIds) => {
+    await req("POST", `/channels/${ch}/decisions/propose`, { message_ids: messageIds });
+  },
+  createDecision: async (ch, body) => toDecision(await req<WireDecision>("POST", `/channels/${ch}/decisions`, body)),
+  confirmDecision: async (d) => toDecision(await req<WireDecision>("POST", `/channels/${d.channelId}/decisions/${d.id}/confirm`)),
+  deleteDecision: (d) => req("DELETE", `/channels/${d.channelId}/decisions/${d.id}`),
+
+  catchUpOnChannel: async (ws, ch, days) => toCatchUp(await req<WireCatchUp>("POST", `/channels/${ch}/catch-up${qs({ days })}`), ws),
+  catchUpOnRepository: async (ws, id) => toCatchUp(await req<WireCatchUp>("POST", `/repositories/${id}/catch-up`), ws),
+  getMemoryMap: (ws) => req<MemoryMap>("GET", `/workspaces/${ws}/memory-map`),
+  transcribe: async (ws, wav) => (await req<{ text: string }>("POST", `/workspaces/${ws}/transcriptions`, wav)).text,
 
   listPrivateConversations: async (ws) => {
     const list = await req<WireConversation[]>("GET", `/workspaces/${ws}/private-conversations`);

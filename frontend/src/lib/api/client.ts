@@ -1,10 +1,14 @@
 import type {
   AddKeyBody,
+  CatchUp,
   Channel,
+  Decision,
+  Explanation,
   Id,
   Invite,
   LoginBody,
   Member,
+  MemoryMap,
   Message,
   Page,
   PrivateConversation,
@@ -65,6 +69,25 @@ export interface ApiClient {
   addReaction(id: Id, emoji: string): Promise<Message>;
   removeReaction(id: Id, emoji: string): Promise<Message>;
   rateMessage(id: Id, rating: "up" | "down" | null): Promise<Message>;
+
+  /** A thread's first message and its replies, however old it is. */
+  listThread(channelId: Id, rootId: Id): Promise<Message[]>;
+  dismissAlert(messageId: Id): Promise<void>;
+  explainAnswer(workspaceId: Id, messageId: Id, where: "channel" | "private"): Promise<Explanation>;
+
+  // Decisions (F19)
+  listDecisions(workspaceId: Id): Promise<Decision[]>;
+  /** The AI writes a decision from these messages. It arrives as a decisions.changed event. */
+  proposeDecision(channelId: Id, messageIds: Id[]): Promise<void>;
+  createDecision(channelId: Id, body: { title: string; summary: string }): Promise<Decision>;
+  confirmDecision(d: Decision): Promise<Decision>;
+  deleteDecision(d: Decision): Promise<void>;
+
+  // Catch-up, memory map, voice notes
+  catchUpOnChannel(workspaceId: Id, channelId: Id, days?: number): Promise<CatchUp>;
+  catchUpOnRepository(workspaceId: Id, repositoryId: Id): Promise<CatchUp>;
+  getMemoryMap(workspaceId: Id): Promise<MemoryMap>;
+  transcribe(workspaceId: Id, wav: Blob): Promise<string>;
 
   // Private chat and sharing (F7, F9)
   listPrivateConversations(workspaceId: Id): Promise<PrivateConversation[]>;

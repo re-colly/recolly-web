@@ -10,6 +10,7 @@ from app.core.db import SessionLocal, engine, set_request_context
 from app.models.memory import MemoryItem
 from app.models.message import Message
 from app.services.chunking import chunk_text
+from app.services.decision_alerts import check_message
 from app.services.memory import index_memory
 from app.services.providers.base import NoProviderKeyError, ProviderError
 
@@ -73,6 +74,17 @@ async def index_channel_message(
             logger.exception("message memory indexing failed message_id=%s", message_id)
 
 
+async def process_channel_message(
+    workspace_id: UUID, channel_id: UUID, message_id: UUID, author_id: UUID
+) -> None:
+    """Remember a new or edited message, then check it against earlier decisions."""
+    await index_channel_message(workspace_id, channel_id, message_id, author_id)
+    try:
+        await check_message(workspace_id, channel_id, message_id, author_id)
+    except Exception:
+        logger.exception("decision check failed message_id=%s", message_id)
+
+
 async def _run(
     workspace_id: UUID,
     channel_id: UUID,
@@ -80,7 +92,7 @@ async def _run(
     author_id: UUID,
 ) -> None:
     try:
-        await index_channel_message(workspace_id, channel_id, message_id, author_id)
+        await process_channel_message(workspace_id, channel_id, message_id, author_id)
     finally:
         await engine.dispose()
 

@@ -54,6 +54,7 @@ async def test_workspace_settings_are_admin_editable_and_member_readable(
         "allowed_providers": ["gemini", "groq"],
         "allow_free_tier_keys": True,
         "default_share_scope": "channel",
+        "decision_alerts": True,
     }
 
     member_patch = await client.patch(
@@ -81,6 +82,7 @@ async def test_workspace_settings_are_admin_editable_and_member_readable(
         "allowed_providers": ["groq"],
         "allow_free_tier_keys": False,
         "default_share_scope": "workspace",
+        "decision_alerts": True,
     }
     shown = await client.get(f"/workspaces/{seeded_workspace.id}", headers=member_headers)
     assert shown.status_code == 200

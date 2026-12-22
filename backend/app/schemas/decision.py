@@ -32,6 +32,16 @@ class DecisionOut(BaseModel):
     confirmed_at: datetime | None
 
 
+class DecisionAlertOut(BaseModel):
+    message_id: UUID
+    decision_id: UUID
+    title: str
+    channel_id: UUID
+    source_message_id: UUID | None
+    decided_at: datetime
+    reason: str
+
+
 class DecisionProposeQueuedOut(BaseModel):
     id: UUID
     status: str

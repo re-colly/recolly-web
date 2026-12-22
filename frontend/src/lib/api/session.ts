@@ -81,12 +81,13 @@ export async function req<T>(method: string, path: string, body?: unknown): Prom
   const isAuth = path.startsWith("/auth/");
   const call = () => {
     const headers: Record<string, string> = {};
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const isFile = body instanceof Blob;
+    if (body !== undefined) headers["Content-Type"] = isFile ? body.type : "application/json";
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     return fetch(isAuth ? path : `${BASE}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || isFile ? body : JSON.stringify(body),
     });
   };
   if (!isAuth && !accessToken) await refreshSession();

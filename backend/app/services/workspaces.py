@@ -21,6 +21,7 @@ DEFAULT_WORKSPACE_SETTINGS: dict[str, Any] = {
     "allowed_providers": ["gemini", "groq"],
     "allow_free_tier_keys": True,
     "default_share_scope": "channel",
+    "decision_alerts": True,
 }
 
 

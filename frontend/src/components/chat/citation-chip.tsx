@@ -1,6 +1,6 @@
 "use client";
 
-import { FileCode2, GitCommitHorizontal, GitPullRequest, MessageSquare, CircleDot, Share2 } from "lucide-react";
+import { FileCode2, GitCommitHorizontal, GitPullRequest, MessageSquare, CircleDot, Gavel, Share2 } from "lucide-react";
 import type { Citation, CitationKind } from "@/lib/contract";
 import { useUi } from "@/lib/store";
 
@@ -11,6 +11,7 @@ export const citationIcon: Record<CitationKind, typeof FileCode2> = {
   issue: CircleDot,
   commit: GitCommitHorizontal,
   shared_chat: Share2,
+  decision: Gavel,
 };
 
 /** A source chip on an agent reply. Opens the source in the context panel. */

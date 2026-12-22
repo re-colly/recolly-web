@@ -25,6 +25,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 TABLES = [
     "memory_items",
+    "decision_alerts",
     "decisions",
     "channel_reads",
     "message_feedback",

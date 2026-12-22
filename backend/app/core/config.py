@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     groq_base_url: str = "https://api.groq.com/openai/v1"
     gemini_chat_model: str = "gemini-3.6-flash"
     groq_chat_model: str = "openai/gpt-oss-120b"
+    groq_transcribe_model: str = "whisper-large-v3-turbo"
     gemini_embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = 768
     run_jobs_inline: bool = True

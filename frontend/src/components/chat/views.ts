@@ -15,6 +15,8 @@ export const fromMessage = (m: Message, me?: User | null): MessageView => ({
   isMine: m.author.type === "user" && !!me && m.author.user.id === me.id,
   keyUsed: m.keyUsed ?? null,
   myFeedback: m.myFeedback ?? null,
+  alert: m.alert ?? null,
+  where: "channel",
 });
 
 export const fromPrivate = (m: PrivateMessage, me: User | null | undefined): MessageView => ({
@@ -25,6 +27,7 @@ export const fromPrivate = (m: PrivateMessage, me: User | null | undefined): Mes
   status: m.status,
   citations: m.citations,
   createdAt: m.createdAt,
+  where: "private",
 });
 
 /** Group consecutive messages by the same author within 5 minutes. */
