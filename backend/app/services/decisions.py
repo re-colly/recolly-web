@@ -2,17 +2,23 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import set_request_context
 from app.core.security import utcnow
 from app.models.channel import Channel
 from app.models.decision import Decision
+from app.models.membership import Membership
+from app.models.memory import MemoryItem
 from app.models.message import Message
 from app.models.provider_key import ProviderKey
 from app.services.agent import _load_keys
-from app.services.channels import assert_channel_access, visible_channel_ids
+from app.services.channels import (
+    assert_channel_access,
+    require_channel_member,
+    visible_channel_ids,
+)
 from app.services.prompt import escape_untrusted
 from app.services.providers.base import ChatMessage, NoProviderKeyError, ProviderError
 from app.services.providers.registry import generate_with_fallback
@@ -106,6 +112,7 @@ async def create_decision(
 ) -> Decision:
     channel = await assert_channel_access(session, channel_id, user_id)
     await set_request_context(session, user_id=user_id, workspace_id=channel.workspace_id)
+    await require_channel_member(session, channel, user_id)
     messages = await _load_messages(session, channel=channel, message_ids=source_message_ids)
     if source_message_ids and len(messages) != len(set(source_message_ids)):
         raise DecisionError(404, "one or more source messages were not found")
@@ -134,6 +141,7 @@ async def create_pending_decision(
 ) -> Decision:
     channel = await assert_channel_access(session, channel_id, user_id)
     await set_request_context(session, user_id=user_id, workspace_id=channel.workspace_id)
+    await require_channel_member(session, channel, user_id)
     messages = await _load_messages(session, channel=channel, message_ids=source_message_ids)
     if len(messages) != len(set(source_message_ids)):
         raise DecisionError(404, "one or more source messages were not found")
@@ -160,6 +168,7 @@ async def propose_decision(
 ) -> Decision:
     channel = await assert_channel_access(session, channel_id, user_id)
     await set_request_context(session, user_id=user_id, workspace_id=channel.workspace_id)
+    await require_channel_member(session, channel, user_id)
     messages = await _load_messages(session, channel=channel, message_ids=message_ids)
     if len(messages) != len(set(message_ids)):
         raise DecisionError(404, "one or more source messages were not found")
@@ -220,6 +229,33 @@ async def list_workspace_decisions(
     return list(rows.scalars().all())
 
 
+async def delete_decision(
+    session: AsyncSession, *, channel_id: UUID, decision_id: UUID, user_id: UUID
+) -> UUID:
+    """Remove a decision and what the agent remembers of it. Returns the workspace id."""
+    channel = await assert_channel_access(session, channel_id, user_id)
+    decision = await session.scalar(
+        select(Decision).where(Decision.id == decision_id, Decision.channel_id == channel.id)
+    )
+    if decision is None:
+        raise DecisionError(404, "decision not found")
+    role = await session.scalar(
+        select(Membership.role).where(
+            Membership.workspace_id == channel.workspace_id, Membership.user_id == user_id
+        )
+    )
+    if decision.proposed_by != user_id and role not in {"owner", "admin"}:
+        raise DecisionError(403, "only the person who proposed this or an admin can remove it")
+    await session.execute(
+        delete(MemoryItem).where(
+            MemoryItem.source_type == "decision", MemoryItem.source_id == decision.id
+        )
+    )
+    await session.delete(decision)
+    await session.flush()
+    return channel.workspace_id
+
+
 async def confirm_decision(
     session: AsyncSession,
     *,
@@ -229,6 +265,7 @@ async def confirm_decision(
 ) -> Decision:
     channel = await assert_channel_access(session, channel_id, user_id)
     await set_request_context(session, user_id=user_id, workspace_id=channel.workspace_id)
+    await require_channel_member(session, channel, user_id)
     decision = await session.scalar(
         select(Decision).where(
             Decision.id == decision_id,

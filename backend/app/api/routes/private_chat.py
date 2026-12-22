@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.db import get_session, set_request_context
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.schemas.explain import ExplanationOut
 from app.schemas.private_chat import (
     ConversationCreate,
     ConversationOut,
@@ -22,6 +23,7 @@ from app.schemas.private_chat import (
 )
 from app.services.channels import ChannelError
 from app.services.events import publish_event
+from app.services.explain import explain_private_message
 from app.services.private_chat import (
     PrivateChatError,
     create_conversation,
@@ -285,3 +287,15 @@ async def remove_share(
         await session.rollback()
         raise _error(exc) from None
     await session.commit()
+
+
+@router.get("/private-messages/{message_id}/explanation", response_model=ExplanationOut)
+async def explanation(
+    message_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> ExplanationOut:
+    try:
+        return await explain_private_message(session, message_id=message_id, user_id=user.id)
+    except PrivateChatError as exc:
+        raise _error(exc) from None

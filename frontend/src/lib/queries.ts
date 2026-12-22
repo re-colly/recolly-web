@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, realtime } from "@/lib/api";
-import type { Channel, Id, Message, PrivateMessage, ServerEvent } from "@/lib/contract";
+import type { Channel, Id, Member, Message, PrivateMessage, ServerEvent } from "@/lib/contract";
 import type { RealtimeStatus } from "@/lib/realtime";
 import { useUi } from "@/lib/store";
 
@@ -17,6 +18,9 @@ export const qk = {
   messages: (ch: Id) => ["messages", ch] as const,
   conversations: (ws: Id) => ["conversations", ws] as const,
   privateMessages: (conv: Id) => ["private-messages", conv] as const,
+  thread: (ch: Id, root: Id) => ["thread", ch, root] as const,
+  decisions: (ws: Id) => ["decisions", ws] as const,
+  memoryMap: (ws: Id) => ["memory-map", ws] as const,
   repos: (ws: Id) => ["repos", ws] as const,
   myKeys: ["my-keys"] as const,
 };
@@ -29,6 +33,7 @@ export const useChannels = (ws: Id) => useQuery({ queryKey: qk.channels(ws), que
 export const useConversations = (ws: Id) =>
   useQuery({ queryKey: qk.conversations(ws), queryFn: () => api.listPrivateConversations(ws) });
 export const useRepos = (ws: Id) => useQuery({ queryKey: qk.repos(ws), queryFn: () => api.listRepositories(ws) });
+export const useDecisions = (ws: Id) => useQuery({ queryKey: qk.decisions(ws), queryFn: () => api.listDecisions(ws) });
 export const useMyKeys = () => useQuery({ queryKey: qk.myKeys, queryFn: () => api.listMyKeys() });
 
 const PAGE = 30;
@@ -44,6 +49,31 @@ export function useMessages(ch: Id) {
       return page.items;
     },
   });
+}
+
+/**
+ * One thread: its first message, then the replies. Fetched on its own, because old
+ * threads are not in the channel's loaded page. Opening a reply opens its whole thread.
+ */
+export function useThread(ch: Id, messageId: Id) {
+  const { data: live } = useMessages(ch);
+  const thread = useQuery({
+    queryKey: qk.thread(ch, messageId),
+    queryFn: async () => {
+      const list = await api.listThread(ch, messageId);
+      const parent = list[0]?.threadRootId;
+      return parent ? api.listThread(ch, parent) : list;
+    },
+    retry: false,
+  });
+  // Messages in the channel's page get live updates, so they win over the fetched copy.
+  const rootId = thread.data?.[0]?.id ?? messageId;
+  const byId = new Map((thread.data ?? []).map((m) => [m.id, m]));
+  for (const m of live ?? []) if (m.id === rootId || m.threadRootId === rootId) byId.set(m.id, m);
+  const root = byId.get(rootId);
+  byId.delete(rootId);
+  const replies = [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  return { root, replies, loading: thread.isLoading && !root };
 }
 
 /** "Load older messages": fetches the page before the oldest loaded message. */
@@ -90,6 +120,7 @@ function patchById<T extends AnyMsg>(list: T[] | undefined, id: Id, fn: (m: T) =
 export function useRealtimeSync() {
   const qc = useQueryClient();
   const setAgentError = useUi((s) => s.setAgentError);
+  const setDecisionError = useUi((s) => s.setDecisionError);
 
   useEffect(() => {
     realtime.connect();
@@ -103,7 +134,13 @@ export function useRealtimeSync() {
       switch (e.type) {
         case "message.created": {
           const m = e.message;
-          if (m.author.type === "user") useUi.getState().clearTyping(m.channelId, m.author.user.id);
+          if (m.author.type === "user") {
+            const { id } = m.author.user;
+            useUi.getState().clearTyping(m.channelId, id);
+            // Someone who joined after the member list was loaded.
+            const lists = qc.getQueriesData<Member[]>({ queryKey: ["members"] });
+            if (!lists.some(([, l]) => l?.some((x) => x.user.id === id))) void qc.invalidateQueries({ queryKey: ["members"] });
+          }
           qc.setQueryData<Message[]>(qk.messages(m.channelId), (l) => {
             if (!l || l.some((x) => x.id === m.id)) return l;
             let next = [...l, m];
@@ -144,15 +181,29 @@ export function useRealtimeSync() {
           patchAll(e.messageId, (m) => ({ ...m, body: e.body, citations: e.citations, status: "complete", ...(e.keyUsed && { keyUsed: e.keyUsed }) }));
           break;
         case "message.updated":
+          void qc.invalidateQueries({ queryKey: ["thread", e.message.channelId] });
           setAgentError(e.message.id, null);
           qc.setQueryData<Message[]>(qk.messages(e.message.channelId), (l) =>
-            patchById(l, e.message.id, (old) => ({ ...e.message, replyCount: Math.max(old.replyCount, e.message.replyCount), myFeedback: e.message.myFeedback === undefined ? old.myFeedback : e.message.myFeedback })),
+            patchById(l, e.message.id, (old) => ({ ...e.message, replyCount: Math.max(old.replyCount, e.message.replyCount), myFeedback: e.message.myFeedback === undefined ? old.myFeedback : e.message.myFeedback, alert: e.message.alert === undefined ? old.alert : e.message.alert })),
           );
           break;
         case "message.reactions":
           patchAll(e.messageId, (m) => ({ ...m, reactions: e.reactions }));
           break;
+        case "message.alert":
+          patchAll(e.messageId, (m) => ({ ...m, alert: e.alert }));
+          break;
+        case "decision.failed":
+          setDecisionError(e.detail);
+          void qc.invalidateQueries({ queryKey: ["decisions"] });
+          break;
+        case "decisions.changed":
+          void qc.invalidateQueries({ queryKey: ["decisions"] });
+          void qc.invalidateQueries({ queryKey: ["memory-map"] });
+          void qc.invalidateQueries({ queryKey: ["members"] }); // a new member may have confirmed it
+          break;
         case "message.deleted":
+          void qc.invalidateQueries({ queryKey: ["thread", e.channelId] });
           qc.setQueryData<Message[]>(qk.messages(e.channelId), (l) => l?.filter((m) => m.id !== e.messageId));
           break;
         case "agent.error":
@@ -172,13 +223,13 @@ export function useRealtimeSync() {
       if (s === "reconnecting") dropped = true;
       if (s !== "open" || !dropped) return;
       dropped = false;
-      for (const key of ["messages", "private-messages", "channels", "conversations"]) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["messages", "private-messages", "channels", "conversations", "decisions", "thread"]) void qc.invalidateQueries({ queryKey: [key] });
     });
     return () => {
       off();
       offStatus();
     };
-  }, [qc, setAgentError]);
+  }, [qc, setAgentError, setDecisionError]);
 }
 
 /** Retry and rate buttons on agent answers in a channel. */
@@ -197,6 +248,23 @@ export function useAnswerActions(ch: Id) {
         () => patch(id, (m) => ({ ...m, myFeedback: rating })),
         (e: Error) => console.error("Could not save the rating", e),
       ),
+  };
+}
+
+/** "Save as decision": the AI writes it up from a message and its thread, then someone confirms it. */
+export function useSaveDecision(ws: Id, ch: Id) {
+  const router = useRouter();
+  const setDecisionError = useUi((s) => s.setDecisionError);
+  return async (messageId: Id) => {
+    setDecisionError(null);
+    router.push(`/w/${ws}/decisions`);
+    try {
+      const thread = await api.listThread(ch, messageId);
+      const ids = thread.filter((m) => m.status === "complete" && !m.deletedAt).map((m) => m.id);
+      await api.proposeDecision(ch, ids.slice(0, 100));
+    } catch (e) {
+      setDecisionError((e as Error).message);
+    }
   };
 }
 

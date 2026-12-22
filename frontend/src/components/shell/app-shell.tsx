@@ -9,6 +9,7 @@ import { useUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { LogoMark } from "@/components/ui/logo";
 import { ContextPanel } from "./context-panel";
+import { DemoBanner } from "./demo-banner";
 import { Sidebar } from "./sidebar";
 import { WorkspaceRail } from "./workspace-rail";
 
@@ -70,6 +71,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <MentionProvider value={{ workspaceId, me: me ?? null, members: members ?? [], channels: channels ?? [] }}>
     <div className="flex h-full flex-col">
+      <DemoBanner />
       <ConnectionBanner />
       <div className="flex min-h-0 flex-1">
         {mobileNavOpen && (

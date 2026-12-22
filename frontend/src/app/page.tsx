@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { EyeOff, FolderGit2, GitBranch, KeyRound, Lock, MessagesSquare, Quote, Search, ShieldCheck, Sparkles } from "lucide-react";
-import { CtaLink, HeroCtas, LandingNav, Reveal, ThemeShowcase } from "@/components/landing/landing-client";
+import { CircleQuestionMark, EyeOff, FolderGit2, Gavel, GitBranch, History, KeyRound, Lock, MessagesSquare, Mic, Quote, Search, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
+import { CtaLink, DemoButton, HeroCtas, LandingNav, Reveal, ThemeShowcase } from "@/components/landing/landing-client";
 import { ProductPreview } from "@/components/landing/product-preview";
 import { DrawBox } from "@/components/landing/draw-box";
 import { LogoMark, Wordmark } from "@/components/ui/logo";
@@ -42,6 +42,36 @@ const FEATURES = [
     icon: Search,
     title: "Search everything you can see",
     body: "One search box across the channels and shared chats you can see, with Ctrl K from anywhere in the app.",
+  },
+  {
+    icon: Gavel,
+    title: "Speaks up when it was already decided",
+    body: "Save a chat as a decision. If a later message goes against it, Recolly points to where your team agreed.",
+  },
+  {
+    icon: CircleQuestionMark,
+    title: "Why did it say that?",
+    body: "Open any new answer to see what Recolly found, what it used, and what it was allowed to look at.",
+  },
+  {
+    icon: History,
+    title: "Catch me up",
+    body: "New to a channel or back from a break? Get a short summary with links to the messages behind it.",
+  },
+  {
+    icon: Waypoints,
+    title: "A map of your team's memory",
+    body: "See how people, channels, decisions and code connect, and follow any link back to its source.",
+  },
+  {
+    icon: Mic,
+    title: "Say it instead",
+    body: "Record a voice note and Recolly writes it out. Check the words, send it, and it's searchable like any message.",
+  },
+  {
+    icon: Lock,
+    title: "People have the last word",
+    body: "The AI can suggest a decision, but it only counts once someone on your team confirms it.",
   },
 ];
 
@@ -89,7 +119,7 @@ export default function LandingPage() {
               exactly where every answer came from.
             </p>
             <HeroCtas />
-            <p className="font-mono text-xs text-muted">Bring your own Gemini or Groq key. Read-only GitHub access.</p>
+            <p className="font-mono text-xs text-muted">The demo needs no account or AI key. For your own team, bring a Gemini or Groq key.</p>
           </div>
           <div className="msg-enter" style={{ animationDelay: "150ms" }}>
             <ProductPreview />
@@ -194,10 +224,11 @@ export default function LandingPage() {
               <LogoMark size={56} className="float relative mx-auto block" />
               <h2 className="relative mt-6 font-display text-3xl font-bold tracking-tight sm:text-4xl">Stop asking &ldquo;why did we do this?&rdquo;</h2>
               <p className="relative mx-auto mt-3 max-w-xl text-muted">Ask Recolly instead, and get the answer with the message, PR or file it came from.</p>
-              <div className="relative mt-8 flex justify-center">
+              <div className="relative mt-8 flex flex-wrap justify-center gap-3">
                 <CtaLink href="/signup" big>
                   Start your workspace
                 </CtaLink>
+                <DemoButton />
               </div>
             </div>
           </DrawBox>

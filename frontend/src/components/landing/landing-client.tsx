@@ -1,7 +1,9 @@
 "use client";
 
+import { Play } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { startDemo } from "@/lib/api/demo";
 import { useMe } from "@/lib/queries";
 import { useUi } from "@/lib/store";
 import { THEMES } from "@/lib/themes";
@@ -164,15 +166,30 @@ export function ThemeShowcase() {
   );
 }
 
+/** Opens a sample workspace: no account or AI key needed. */
+export function DemoButton() {
+  const [starting, setStarting] = useState(false);
+  return (
+    <button
+      onClick={() => {
+        setStarting(true);
+        startDemo();
+      }}
+      disabled={starting}
+      className="inline-flex h-12 items-center gap-2 rounded-lg border border-accent px-6 text-base font-semibold text-accent transition-all duration-200 hover:bg-accent-soft active:scale-95"
+    >
+      <Play size={16} fill="currentColor" /> {starting ? "Opening the demo…" : "Try the demo"}
+    </button>
+  );
+}
+
 /** Hero CTA that knows if you're signed in. */
 export function HeroCtas() {
   const { data: me } = useMe();
   return (
     <div className="flex flex-wrap items-center gap-3">
       {me ? <CtaLink href="/app" big>Open the app</CtaLink> : <CtaLink href="/signup" big>Start your workspace</CtaLink>}
-      <CtaLink href="#how" big ghost>
-        See how it works
-      </CtaLink>
+      <DemoButton />
     </div>
   );
 }

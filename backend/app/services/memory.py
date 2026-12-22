@@ -13,7 +13,7 @@ from app.core.db import set_request_context
 from app.core.metrics import increment
 from app.models.membership import Membership
 from app.models.memory import MemoryItem
-from app.services.channels import visible_channel_ids
+from app.services.channels import shared_channel_ids, visible_channel_ids
 from app.services.chunking import MemoryChunk
 from app.services.embeddings import embed_texts
 from app.services.providers.base import LLMProvider, NoProviderKeyError, ProviderError
@@ -96,7 +96,13 @@ async def search_memory(
     limit: int = 10,
     query_embedding: list[float] | None = None,
     provider: LLMProvider | None = None,
+    audience_channel_id: UUID | None = None,
 ) -> list[MemoryHit]:
+    """Search what this person may see.
+
+    Set ``audience_channel_id`` when the result is shown to a whole channel. It leaves out
+    this person's private memory and other restricted channels.
+    """
     await set_request_context(session, user_id=user_id, workspace_id=workspace_id)
     membership = await session.scalar(
         select(Membership.id).where(
@@ -108,8 +114,12 @@ async def search_memory(
         increment("retrieval_searches_total")
         return []
     channels = await visible_channel_ids(session, workspace_id, user_id)
+    if audience_channel_id is not None:
+        channels &= await shared_channel_ids(session, workspace_id, audience_channel_id)
     scope_filter = or_(
-        and_(MemoryItem.scope_type == "user", MemoryItem.scope_id == user_id),
+        and_(MemoryItem.scope_type == "user", MemoryItem.scope_id == user_id)
+        if audience_channel_id is None
+        else False,
         and_(
             MemoryItem.scope_type == "channel",
             MemoryItem.scope_id.in_(channels) if channels else False,

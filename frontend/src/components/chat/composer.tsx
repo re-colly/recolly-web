@@ -1,11 +1,13 @@
 "use client";
 
-import { Hash, KeyRound, SendHorizontal } from "lucide-react";
+import { Hash, KeyRound, Mic, SendHorizontal, Square, X } from "lucide-react";
 import Link from "next/link";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { encodeMentions, useMentionData } from "@/lib/mentions";
 import { useMyKeys, useWorkspaceKeys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { useVoiceNote } from "@/lib/voice";
+import { api } from "@/lib/api";
 import { AgentAvatar, Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 
@@ -93,8 +95,22 @@ export function Composer({
   const listId = useId();
   const pendingCaret = useRef<number | null>(null);
 
-  // Put the caret right after an inserted mention, in the same frame as the new value.
+  const voice = useVoiceNote(
+    (wav) => api.transcribe(mentionData.workspaceId, wav),
+    (text) => {
+      const next = ref.current?.value.trim() ? `${ref.current.value.trimEnd()} ${text}` : text;
+      pendingCaret.current = next.length;
+      setValue(next);
+      setCaret(next.length);
+    },
+  );
+
+  // Fit the box to its text, and put the caret after an inserted mention or voice note.
   useLayoutEffect(() => {
+    if (ref.current) {
+      ref.current.style.height = "auto";
+      ref.current.style.height = `${Math.min(ref.current.scrollHeight, 200)}px`;
+    }
     if (pendingCaret.current === null || !ref.current) return;
     const pos = pendingCaret.current;
     pendingCaret.current = null;
@@ -205,8 +221,6 @@ export function Composer({
               setCaret(e.target.selectionStart);
               setHighlight(0);
               setDismissed(null);
-              e.target.style.height = "auto";
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={(e) => {
@@ -246,6 +260,28 @@ export function Composer({
             aria-label={placeholder}
             className="max-h-[200px] min-h-6 flex-1 resize-none bg-transparent text-sm text-ink placeholder:text-muted focus:outline-none"
           />
+          {!submitLabel && (
+            <Button
+              size={voice.state === "idle" ? "icon" : "sm"}
+              variant={voice.state === "recording" ? "danger" : "ghost"}
+              className="h-9"
+              loading={voice.state === "writing"}
+              onClick={voice.state === "recording" ? voice.stop : voice.start}
+              aria-label={voice.state === "recording" ? "Stop recording" : "Record a voice note"}
+              title="Record a voice note. Recolly writes it out so you can check it before you send."
+            >
+              {voice.state === "idle" && <Mic size={16} />}
+              {voice.state === "recording" && (
+                <>
+                  <Square size={11} fill="currentColor" />
+                  <span className="font-mono tabular-nums">
+                    {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, "0")}
+                  </span>
+                </>
+              )}
+              {voice.state === "writing" && "Writing it out"}
+            </Button>
+          )}
           {onCancel && (
             <Button size="sm" variant="ghost" onClick={onCancel}>
               Cancel
@@ -262,6 +298,14 @@ export function Composer({
           )}
         </div>
       </div>
+      {voice.error && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-danger">
+          {voice.error}
+          <button onClick={voice.clearError} aria-label="Dismiss">
+            <X size={12} />
+          </button>
+        </p>
+      )}
       {!onCancel && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <KeyLine agentAlways={agentAlways} />

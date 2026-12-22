@@ -1,11 +1,11 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Hash, Lock, Settings2 } from "lucide-react";
+import { Hash, History, Lock, Settings2 } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, realtime } from "@/lib/api";
-import { qk, useAnswerActions, useChannels, useLoadOlder, useMe, useMessages } from "@/lib/queries";
+import { qk, useAnswerActions, useChannels, useLoadOlder, useMe, useMessages, useSaveDecision } from "@/lib/queries";
 import type { Channel, Message } from "@/lib/contract";
 import { useUi } from "@/lib/store";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ export function ChannelView() {
   const { data: me } = useMe();
   const answers = useAnswerActions(channelId);
   const older = useLoadOlder(channelId);
+  const saveDecision = useSaveDecision(workspaceId, channelId);
   const setActiveChannelId = useUi((s) => s.setActiveChannelId);
   useEffect(() => {
     setActiveChannelId(channelId);
@@ -80,9 +81,19 @@ export function ChannelView() {
             : "Visible to everyone in the workspace") + (channel ? ` · ${channel.memberCount} member${channel.memberCount === 1 ? "" : "s"}` : "")
         }
         actions={
-          <Button variant="ghost" size="icon" onClick={() => setSettingsOpen(true)} aria-label="Channel settings">
-            <Settings2 size={16} />
-          </Button>
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="Catch me up"
+              onClick={() => channel && openPanel({ kind: "catch-up", of: "channel", id: channelId, name: channel.name })}
+            >
+              <History size={14} /> <span className="hidden sm:inline">Catch me up</span>
+            </Button>
+            <Button variant="ghost" size="icon" onClick={() => setSettingsOpen(true)} aria-label="Channel settings">
+              <Settings2 size={16} />
+            </Button>
+          </>
         }
       />
       <MessageList
@@ -94,6 +105,7 @@ export function ChannelView() {
         onReact={(id, emoji, mine) => void (mine ? api.removeReaction(id, emoji) : api.addReaction(id, emoji))}
         onEdit={(id, body) => api.editMessage(id, body)}
         onDelete={(id) => api.deleteMessage(id)}
+        onSaveDecision={channel?.isMember && !archived ? (id) => void saveDecision(id) : undefined}
         onRate={(id, r) => void answers.rate(id, r)}
         hasMore={older.hasMore}
         onLoadOlder={older.loadOlder}

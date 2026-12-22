@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, realtime } from "@/lib/api";
+import { isDemo, leaveDemo } from "@/lib/api/demo";
 import { useMe, useWorkspaces } from "@/lib/queries";
 import { cn, initials } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
@@ -52,6 +53,7 @@ export function WorkspaceRail({ activeId }: { activeId: string }) {
         <ThemePickerButton />
         <button
           onClick={async () => {
+            if (isDemo()) return leaveDemo();
             await api.logout();
             realtime.disconnect();
             qc.clear();

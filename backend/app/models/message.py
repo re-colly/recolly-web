@@ -40,6 +40,8 @@ class Message(Base, UUIDPrimaryKey, TimestampMixin, WorkspaceScoped):
         UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL")
     )
     key_used: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # What the agent looked at for this answer (see app/services/explain.py).
+    trace: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -72,6 +74,7 @@ class PrivateMessage(Base, UUIDPrimaryKey, CreatedAtMixin, WorkspaceScoped):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="complete")
+    trace: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

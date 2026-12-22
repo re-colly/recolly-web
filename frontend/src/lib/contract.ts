@@ -63,6 +63,7 @@ export interface WorkspaceSettings {
   allowedProviders: Provider[];
   allowFreeTierKeys: boolean;
   defaultShareTarget: "channel" | "workspace";
+  decisionAlerts: boolean; // point out messages that go against a confirmed decision
 }
 export interface Workspace {
   id: Id;
@@ -109,7 +110,7 @@ export interface Channel {
 // POST /channels/:id/join, POST /channels/:id/leave (added). Posting requires membership (403 otherwise).
 
 // ---------- Messages and citations (F5, F6, F8) ----------
-export type CitationKind = "message" | "file" | "pr" | "issue" | "commit" | "shared_chat";
+export type CitationKind = "message" | "file" | "pr" | "issue" | "commit" | "shared_chat" | "decision";
 export interface Citation {
   ref: string; // 'S3', as written in the body
   kind: CitationKind;
@@ -135,6 +136,16 @@ export interface KeyUsed {
   provider: Provider;
 }
 
+/** Shown under a message that seems to go against a confirmed decision. */
+export interface DecisionAlert {
+  decisionId: Id;
+  title: string;
+  channelId: Id;
+  sourceMessageId: Id | null; // where it was decided
+  decidedAt: IsoTime;
+  reason: string;
+}
+
 export type MessageAuthor = { type: "user"; user: User } | { type: "agent" };
 export type MessageStatus = "complete" | "streaming" | "failed";
 export interface Message {
@@ -149,6 +160,7 @@ export interface Message {
   reactions: Reaction[]; // added
   keyUsed?: KeyUsed | null; // added: on agent replies, whose key paid for it
   myFeedback?: "up" | "down" | null; // added: my rating of an agent reply
+  alert?: DecisionAlert | null;
   createdAt: IsoTime;
   editedAt: IsoTime | null;
   deletedAt: IsoTime | null;
@@ -165,6 +177,69 @@ export interface SendMessageBody {
 // PUT /messages/:id/reactions/:emoji, DELETE /messages/:id/reactions/:emoji -> Message (added)
 // Edits, deletes and reactions are broadcast as message.updated / message.deleted.
 // PUT /messages/:id/feedback { rating: "up" | "down" | null } -> Message (added; PRD quality metric)
+
+// DELETE /messages/:id/alert (the author or an admin)
+
+// ---------- Decisions (F19) ----------
+export interface Decision {
+  id: Id;
+  channelId: Id;
+  title: string;
+  summary: string;
+  status: "pending" | "proposed" | "confirmed"; // pending: the AI is still writing it
+  proposedBy: Id | null;
+  confirmedBy: Id | null;
+  sourceMessageIds: Id[];
+  createdAt: IsoTime;
+  confirmedAt: IsoTime | null;
+}
+// GET  /workspaces/:id/decisions -> Decision[]
+// POST /channels/:id/decisions { title, summary }, POST /channels/:id/decisions/propose { messageIds }
+// POST /channels/:id/decisions/:decisionId/confirm, DELETE /channels/:id/decisions/:decisionId
+
+// ---------- How an answer was made ----------
+export interface Explanation {
+  recorded: boolean; // false for answers from before this was saved
+  audience: "public_channel" | "restricted_channel" | "private_chat";
+  recentMessages: number;
+  sources: (Citation & { used: boolean })[];
+  hiddenSources: number; // sources I can't open any more
+  provider: Provider | null;
+  model: string | null;
+}
+// GET /messages/:id/explanation, GET /private-messages/:id/explanation
+
+// ---------- Catch-up summaries (F20) ----------
+export interface CatchUp {
+  body: string; // markdown with citation markers
+  citations: Citation[];
+  sourceCount: number;
+  writtenByAi: boolean; // false: no AI key, so this is a plain list of facts
+}
+// POST /channels/:id/catch-up?days=, POST /repositories/:id/catch-up
+
+// ---------- Memory map ----------
+export type MapNodeKind = "person" | "channel" | "decision" | "repository";
+export interface MapNode {
+  id: string; // "<kind>:<id>"
+  kind: MapNodeKind;
+  label: string;
+  weight: number;
+}
+export interface MapEdge {
+  source: string;
+  target: string;
+  kind: "posted" | "decided_in" | "took_part" | "cited";
+  weight: number;
+}
+export interface MemoryMap {
+  nodes: MapNode[];
+  edges: MapEdge[];
+}
+// GET /workspaces/:id/memory-map
+
+// ---------- Voice notes ----------
+// POST /workspaces/:id/transcriptions (body: a WAV file) -> { text }. The audio is not saved.
 
 // ---------- Private chat and sharing (F7, F9) ----------
 export interface PrivateConversation {
@@ -253,6 +328,9 @@ export type ServerEvent =
   | { type: "message.updated"; message: Message }
   | { type: "message.deleted"; messageId: Id; channelId: Id }
   | { type: "message.reactions"; messageId: Id; reactions: Reaction[] }
+  | { type: "message.alert"; messageId: Id; alert: DecisionAlert | null }
+  | { type: "decisions.changed" }
+  | { type: "decision.failed"; reason: AgentErrorReason; detail: string }
   | { type: "agent.error"; messageId: Id; reason: AgentErrorReason; detail: string }
   | { type: "typing"; channelId: Id; userId: Id }; // added
 

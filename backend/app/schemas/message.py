@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.decision import DecisionAlertOut
+
 
 class ReactionCreate(BaseModel):
     emoji: str = Field(min_length=1, max_length=32)
@@ -66,6 +68,7 @@ class MessageOut(BaseModel):
     status: str
     key_used: KeyUsed | None = None
     my_feedback: str | None = None
+    alert: DecisionAlertOut | None = None
     edited_at: datetime | None
     deleted_at: datetime | None
     created_at: datetime

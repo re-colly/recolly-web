@@ -23,6 +23,7 @@ from app.services.decisions import (
     confirm_decision,
     create_decision,
     create_pending_decision,
+    delete_decision,
     list_channel_decisions,
     list_workspace_decisions,
     propose_decision,
@@ -213,3 +214,28 @@ async def confirm(
         actor_id=user.id,
     )
     return DecisionOut.model_validate(decision)
+
+
+@router.delete(
+    "/channels/{channel_id}/decisions/{decision_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def destroy(
+    channel_id: UUID,
+    decision_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    try:
+        workspace_id = await delete_decision(
+            session, channel_id=channel_id, decision_id=decision_id, user_id=user.id
+        )
+    except (ChannelError, DecisionError) as exc:
+        await session.rollback()
+        raise _error(exc) from None
+    await session.commit()
+    await publish_event(
+        workspace_id,
+        "channel",
+        channel_id,
+        {"type": "decision.deleted", "decision_id": str(decision_id)},
+    )

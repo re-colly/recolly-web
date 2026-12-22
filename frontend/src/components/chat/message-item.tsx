@@ -1,10 +1,10 @@
 "use client";
 
-import { AlertTriangle, Copy, Link2, MessageSquareReply, Pencil, RotateCw, SmilePlus, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { AlertTriangle, CircleQuestionMark, Copy, Gavel, Link2, MessageSquareReply, Pencil, RotateCw, SmilePlus, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AgentErrorReason, Citation, KeyUsed, MessageStatus, Reaction } from "@/lib/contract";
+import type { AgentErrorReason, Citation, DecisionAlert, KeyUsed, MessageStatus, Reaction } from "@/lib/contract";
 import { decodeMentions, useMentionData } from "@/lib/mentions";
 import { useUi } from "@/lib/store";
 import { cn, formatTime } from "@/lib/utils";
@@ -14,6 +14,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Composer } from "./composer";
 import { Markdown } from "./markdown";
 import { AgentTrail } from "./agent-trail";
+import { DecisionAlertNote } from "./decision-alert";
 
 export interface MessageView {
   id: string;
@@ -29,6 +30,8 @@ export interface MessageView {
   isMine?: boolean;
   keyUsed?: KeyUsed | null;
   myFeedback?: "up" | "down" | null;
+  alert?: DecisionAlert | null;
+  where: "channel" | "private";
 }
 
 const providerLabel = { gemini: "Gemini", groq: "Groq" } as const;
@@ -56,6 +59,7 @@ export function MessageItem({
   onEdit,
   onDelete,
   onRate,
+  onSaveDecision,
   showActions = true,
 }: {
   m: MessageView;
@@ -66,9 +70,11 @@ export function MessageItem({
   onEdit?: (body: string) => Promise<unknown>;
   onDelete?: () => Promise<unknown>;
   onRate?: (rating: "up" | "down" | null) => void;
+  onSaveDecision?: () => void;
   showActions?: boolean;
 }) {
   const agentError = useUi((s) => s.agentErrors[m.id]);
+  const openPanel = useUi((s) => s.openPanel);
   const mentionData = useMentionData();
   const myId = mentionData.me?.id;
   const [editing, setEditing] = useState(false);
@@ -224,6 +230,12 @@ export function MessageItem({
         {m.isAgent && m.status === "complete" && m.body && (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
             {m.keyUsed && <span>{keyUsedText(m.keyUsed, mentionData.me?.displayName)}</span>}
+            <button
+              onClick={() => openPanel({ kind: "explain", messageId: m.id, where: m.where })}
+              className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+            >
+              <CircleQuestionMark size={13} /> Why did it say that?
+            </button>
             {onRate && (
               <span className="ml-auto flex items-center gap-1">
                 <span className="mr-1">Helpful?</span>
@@ -266,6 +278,8 @@ export function MessageItem({
           </div>
         )}
 
+        {m.alert && <DecisionAlertNote messageId={m.id} alert={m.alert} isMine={m.isMine} />}
+
         {!!m.replyCount && onReply && (
           <button onClick={onReply} className="mt-1 text-xs font-medium text-accent hover:underline">
             {m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}
@@ -273,7 +287,7 @@ export function MessageItem({
         )}
       </div>
 
-      {showActions && !editing && (onReply || onReact || canEdit || canDelete) && (
+      {showActions && !editing && (onReply || onReact || onSaveDecision || canEdit || canDelete) && (
         <div
           className={cn(
             "absolute -top-3 right-4 rounded-lg border border-line bg-surface shadow-sm group-hover:flex group-focus-within:flex",
@@ -308,6 +322,11 @@ export function MessageItem({
           {onReply && (
             <Button variant="ghost" size="icon" onClick={onReply} aria-label="Reply in thread" title="Reply in thread">
               <MessageSquareReply size={15} />
+            </Button>
+          )}
+          {onSaveDecision && (
+            <Button variant="ghost" size="icon" onClick={onSaveDecision} aria-label="Save as decision" title="Save as decision">
+              <Gavel size={14} />
             </Button>
           )}
           {canEdit && (
@@ -362,6 +381,7 @@ export function MessageItem({
           {(
             [
               onReply && { label: "Reply in thread", icon: MessageSquareReply, run: onReply },
+              onSaveDecision && { label: "Save as decision", icon: Gavel, run: onSaveDecision },
               { label: "Copy text", icon: Copy, run: () => void navigator.clipboard.writeText(m.body) },
               { label: "Copy link", icon: Link2, run: () => void navigator.clipboard.writeText(`${location.origin}${location.pathname}?thread=${m.id}`) },
               canEdit && { label: "Edit message", icon: Pencil, run: () => setEditing(true) },

@@ -1,6 +1,7 @@
 from app.models.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKey, WorkspaceScoped
 from app.models.channel import Channel, ChannelMember
 from app.models.decision import Decision
+from app.models.decision_alert import DecisionAlert
 from app.models.invite import Invite
 from app.models.membership import Membership
 from app.models.memory import MemoryItem
@@ -25,6 +26,7 @@ __all__ = [
     "ChannelRead",
     "CreatedAtMixin",
     "Decision",
+    "DecisionAlert",
     "GitHubInstallation",
     "Invite",
     "Membership",

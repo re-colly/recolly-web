@@ -2,21 +2,23 @@
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Search, X } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { Citation } from "@/lib/contract";
-import { useMe, useMessages, useAnswerActions, useChannels } from "@/lib/queries";
-import { useUi } from "@/lib/store";
+import { useMe, useAnswerActions, useChannels, useSaveDecision, useThread } from "@/lib/queries";
+import { useUi, type PanelState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, Spinner } from "@/components/ui/misc";
 import { citationIcon } from "@/components/chat/citation-chip";
 import { Composer } from "@/components/chat/composer";
 import { MessageItem } from "@/components/chat/message-item";
+import { SourceLink } from "@/components/chat/source-link";
 import { fromMessage } from "@/components/chat/views";
+import { CatchUpView } from "./catch-up-view";
+import { ExplainView } from "./explain-view";
 
-const kindLabel = { message: "Chat message", file: "Code file", pr: "Pull request", issue: "Issue", commit: "Commit", shared_chat: "Shared chat" };
+const kindLabel = { message: "Chat message", file: "Code file", pr: "Pull request", issue: "Issue", commit: "Commit", shared_chat: "Shared chat", decision: "Team decision" };
 
 function CitationView({ c }: { c: Citation }) {
   const Icon = citationIcon[c.kind];
@@ -42,9 +44,9 @@ function CitationView({ c }: { c: Citation }) {
             Open on GitHub <ExternalLink size={13} />
           </a>
         ) : (
-          <Link href={c.url} className="text-sm font-medium text-accent hover:underline">
-            Go to message
-          </Link>
+          <SourceLink href={c.url} className="text-sm font-medium text-accent hover:underline">
+            {c.kind === "decision" ? "Open decision" : c.kind === "message" ? "See the original chat" : "Open"}
+          </SourceLink>
         ))}
       <p className="text-xs text-muted">The agent only cites sources you are allowed to see.</p>
     </div>
@@ -52,23 +54,24 @@ function CitationView({ c }: { c: Citation }) {
 }
 
 function ThreadView({ workspaceId, channelId, rootId }: { workspaceId: string; channelId: string; rootId: string }) {
-  const { data } = useMessages(channelId);
+  const { root, replies, loading } = useThread(channelId, rootId);
+  const saveDecision = useSaveDecision(workspaceId, channelId);
   const { data: me } = useMe();
   const answers = useAnswerActions(channelId);
   const { data: channels } = useChannels(workspaceId);
   const canPost = channels?.find((c) => c.id === channelId)?.isMember ?? true;
   const send = useMutation({
-    mutationFn: (body: string) => api.sendMessage(channelId, { clientId: crypto.randomUUID(), body, threadRootId: rootId }),
+    mutationFn: (body: string) => api.sendMessage(channelId, { clientId: crypto.randomUUID(), body, threadRootId: root!.id }),
   });
-  const root = data?.find((m) => m.id === rootId);
-  const replies = data?.filter((m) => m.threadRootId === rootId) ?? [];
-  if (!data) return <div className="flex justify-center p-8"><Spinner /></div>;
-  if (!root) return <EmptyState title="This message was deleted" />;
+  const onSaveDecision = canPost && root ? () => void saveDecision(root.id) : undefined;
+  if (loading) return <div className="flex justify-center p-8"><Spinner /></div>;
+  if (!root) return <EmptyState title="Message not found" body="It was deleted, or it's in a channel you can't open." />;
   return (
     <div className="flex h-full flex-col">
       <div className="flex-1 overflow-y-auto py-2">
         <MessageItem
           m={fromMessage(root, me)}
+          onSaveDecision={onSaveDecision}
           onReact={(e, mine) => void (mine ? api.removeReaction(root.id, e) : api.addReaction(root.id, e))}
         />
         <div className="mx-4 my-2 flex items-center gap-2 text-xs text-muted">
@@ -79,6 +82,7 @@ function ThreadView({ workspaceId, channelId, rootId }: { workspaceId: string; c
           <MessageItem
             key={m.id}
             m={fromMessage(m, me)}
+            onSaveDecision={m.status === "complete" ? onSaveDecision : undefined}
             onRetry={() => void answers.retry(m.id)}
             onRate={(r) => void answers.rate(m.id, r)}
             onReact={(e, mine) => void (mine ? api.removeReaction(m.id, e) : api.addReaction(m.id, e))}
@@ -122,9 +126,9 @@ function SearchView({ workspaceId, initial }: { workspaceId: string; initial: st
         {data?.map((r, i) => (
           <li key={i} className="rounded-lg border border-line p-3">
             {r.url ? (
-              <Link href={r.url} className="text-sm font-medium hover:text-accent">
+              <SourceLink href={r.url} className="text-sm font-medium hover:text-accent">
                 {r.title}
-              </Link>
+              </SourceLink>
             ) : (
               <p className="text-sm font-medium">{r.title}</p>
             )}
@@ -136,11 +140,19 @@ function SearchView({ workspaceId, initial }: { workspaceId: string; initial: st
   );
 }
 
+const titles: Record<NonNullable<PanelState>["kind"], string> = {
+  citation: "Source",
+  thread: "Thread",
+  search: "Search memory",
+  explain: "Why did it say that?",
+  "catch-up": "Catch me up",
+};
+
 export function ContextPanel({ workspaceId }: { workspaceId: string }) {
   const panel = useUi((s) => s.panel);
   const close = useUi((s) => s.closePanel);
   if (!panel) return null;
-  const title = panel.kind === "citation" ? "Source" : panel.kind === "thread" ? "Thread" : "Search memory";
+  const title = titles[panel.kind];
   return (
     <aside
       aria-label={title}
@@ -156,6 +168,8 @@ export function ContextPanel({ workspaceId }: { workspaceId: string }) {
         {panel.kind === "citation" && <CitationView c={panel.citation} />}
         {panel.kind === "thread" && <ThreadView workspaceId={workspaceId} key={panel.rootId} channelId={panel.channelId} rootId={panel.rootId} />}
         {panel.kind === "search" && <SearchView workspaceId={workspaceId} initial={panel.query} />}
+        {panel.kind === "explain" && <ExplainView key={panel.messageId} workspaceId={workspaceId} messageId={panel.messageId} where={panel.where} />}
+        {panel.kind === "catch-up" && <CatchUpView key={panel.id} workspaceId={workspaceId} of={panel.of} id={panel.id} name={panel.name} />}
       </div>
     </aside>
   );

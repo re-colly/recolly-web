@@ -1,12 +1,12 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Compass, FolderGit2, Hash, KeyRound, Lock, MessageCircle, Plus, Search, Settings, Users } from "lucide-react";
+import { BarChart3, Compass, FolderGit2, Gavel, Hash, KeyRound, Lock, MessageCircle, Plus, Search, Settings, Users, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
-import { qk, useChannels, useConversations, useRepos, useWorkspace } from "@/lib/queries";
+import { qk, useChannels, useConversations, useDecisions, useRepos, useWorkspace } from "@/lib/queries";
 import { useUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -55,6 +55,8 @@ export function Sidebar({ workspaceId }: { workspaceId: string }) {
   const { data: channels } = useChannels(workspaceId);
   const { data: convs } = useConversations(workspaceId);
   const { data: repos } = useRepos(workspaceId);
+  const { data: decisions } = useDecisions(workspaceId);
+  const toConfirm = decisions?.filter((d) => d.status === "proposed").length ?? 0;
   const openPanel = useUi((s) => s.openPanel);
   const [creating, setCreating] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -85,6 +87,19 @@ export function Sidebar({ workspaceId }: { workspaceId: string }) {
       </div>
 
       <div className="flex-1 overflow-y-auto pb-4">
+        <Section title="Team memory">
+          <Item
+            href={`${base}/decisions`}
+            active={pathname === `${base}/decisions`}
+            icon={<Gavel size={14} />}
+            trailing={toConfirm > 0 && <span className="rounded-full bg-warn-soft px-1.5 text-[10px] font-bold text-warn" title="Waiting for someone to confirm">{toConfirm}</span>}
+          >
+            Decisions
+          </Item>
+          <Item href={`${base}/map`} active={pathname === `${base}/map`} icon={<Waypoints size={14} />}>
+            Memory map
+          </Item>
+        </Section>
         <Section
           title="Channels"
           action={

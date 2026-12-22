@@ -1,8 +1,12 @@
 import type {
   AgentErrorReason,
+  CatchUp,
   Channel,
   Citation,
   CitationKind,
+  Decision,
+  DecisionAlert,
+  Explanation,
   Id,
   Invite,
   KeyUsed,
@@ -40,6 +44,7 @@ export interface WireSettings {
   allowed_providers: Provider[];
   allow_free_tier_keys: boolean;
   default_share_scope: "channel" | "workspace";
+  decision_alerts: boolean;
 }
 export interface WireWorkspace {
   id: Id;
@@ -62,6 +67,8 @@ export interface WireUnread {
   last_read_message_id: Id | null;
 }
 interface WireRepoRef {
+  decision_id?: Id;
+  title?: string;
   repository?: string;
   document_kind?: string;
   path?: string;
@@ -85,6 +92,41 @@ export interface WireReaction {
   emoji: string;
   user_ids: Id[];
 }
+export interface WireAlert {
+  decision_id: Id;
+  title: string;
+  channel_id: Id;
+  source_message_id: Id | null;
+  decided_at: string;
+  reason: string;
+}
+export interface WireDecision {
+  id: Id;
+  channel_id: Id;
+  title: string;
+  summary: string;
+  status: Decision["status"];
+  proposed_by: Id | null;
+  confirmed_by: Id | null;
+  source_message_ids: Id[];
+  created_at: string;
+  confirmed_at: string | null;
+}
+export interface WireExplanation {
+  recorded: boolean;
+  audience: Explanation["audience"];
+  recent_messages: number;
+  sources: (WireCitation & { used: boolean })[];
+  hidden_sources: number;
+  provider: Provider | null;
+  model: string | null;
+}
+export interface WireCatchUp {
+  body: string;
+  citations: WireCitation[];
+  source_count: number;
+  written_by_ai: boolean;
+}
 export interface WireMessage {
   id: Id;
   workspace_id: Id;
@@ -100,6 +142,7 @@ export interface WireMessage {
   status: MessageStatus;
   key_used?: { owner: "user" | "workspace"; provider: Provider } | null;
   my_feedback?: "up" | "down" | null; // only in answers to my own requests
+  alert?: WireAlert | null; // not in live events
   created_at: string;
   edited_at?: string | null;
   deleted_at?: string | null;
@@ -161,6 +204,7 @@ export const toWorkspace = (w: WireWorkspace): Workspace => ({
     allowedProviders: w.settings.allowed_providers,
     allowFreeTierKeys: w.settings.allow_free_tier_keys,
     defaultShareTarget: w.settings.default_share_scope,
+    decisionAlerts: w.settings.decision_alerts,
   },
 });
 
@@ -184,7 +228,7 @@ export const toChannel = (c: WireChannel, unread?: WireUnread): Channel => ({
   memberCount: c.member_count,
 });
 
-type Source = { source_type: string; scope_type?: string; scope_id?: string; repo_ref?: WireRepoRef | null };
+type Source = { source_type: string; source_id?: string; scope_type?: string; scope_id?: string; repo_ref?: WireRepoRef | null };
 
 function describe(s: Source, workspaceId: Id): { kind: CitationKind; title: string; url: string | null } {
   const ref = s.repo_ref;
@@ -201,7 +245,10 @@ function describe(s: Source, workspaceId: Id): { kind: CitationKind; title: stri
   }
   const url = s.scope_type === "channel" && s.scope_id ? `/w/${workspaceId}/c/${s.scope_id}` : null;
   if (s.source_type === "share") return { kind: "shared_chat", title: "Shared chat", url };
-  return { kind: "message", title: s.source_type === "decision" ? "Team decision" : "Channel message", url };
+  if (s.source_type === "decision") {
+    return { kind: "decision", title: ref?.title ?? "Team decision", url: `/w/${workspaceId}/decisions${s.source_id ? `?focus=${s.source_id}` : ""}` };
+  }
+  return { kind: "message", title: "Channel message", url: url && s.source_id ? `${url}?thread=${s.source_id}` : url };
 }
 
 export const toCitation = (c: WireCitation, workspaceId: Id): Citation => ({
@@ -213,6 +260,45 @@ export const toCitation = (c: WireCitation, workspaceId: Id): Citation => ({
 export const toSearchResult = (h: WireSearchHit, workspaceId: Id): SearchResult => ({
   ...describe(h, workspaceId),
   snippet: h.content,
+});
+
+export const toAlert = (a: WireAlert): DecisionAlert => ({
+  decisionId: a.decision_id,
+  title: a.title,
+  channelId: a.channel_id,
+  sourceMessageId: a.source_message_id,
+  decidedAt: time(a.decided_at),
+  reason: a.reason,
+});
+
+export const toDecision = (d: WireDecision): Decision => ({
+  id: d.id,
+  channelId: d.channel_id,
+  title: d.title,
+  summary: d.summary,
+  status: d.status,
+  proposedBy: d.proposed_by,
+  confirmedBy: d.confirmed_by,
+  sourceMessageIds: d.source_message_ids,
+  createdAt: time(d.created_at),
+  confirmedAt: timeOrNull(d.confirmed_at),
+});
+
+export const toExplanation = (e: WireExplanation, workspaceId: Id): Explanation => ({
+  recorded: e.recorded,
+  audience: e.audience,
+  recentMessages: e.recent_messages,
+  sources: e.sources.map((s) => ({ ...toCitation(s, workspaceId), used: s.used })),
+  hiddenSources: e.hidden_sources,
+  provider: e.provider,
+  model: e.model,
+});
+
+export const toCatchUp = (c: WireCatchUp, workspaceId: Id): CatchUp => ({
+  body: c.body,
+  citations: c.citations.map((x) => toCitation(x, workspaceId)),
+  sourceCount: c.source_count,
+  writtenByAi: c.written_by_ai,
 });
 
 export const toReactions = (list: WireReaction[] | undefined): Reaction[] =>
@@ -239,6 +325,7 @@ export function toMessage(m: WireMessage, users: Map<Id, User>): Message {
     reactions: toReactions(m.reactions),
     keyUsed: toKeyUsed(m, users),
     myFeedback: m.my_feedback,
+    alert: m.alert && toAlert(m.alert),
     createdAt: time(m.created_at),
     editedAt: timeOrNull(m.edited_at),
     deletedAt: timeOrNull(m.deleted_at),

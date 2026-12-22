@@ -18,6 +18,7 @@ from app.models.usage import UsageRecord
 from app.models.workspace import Workspace
 from app.services.citations import validate_citations
 from app.services.events import publish_event
+from app.services.explain import build_trace
 from app.services.memory import search_memory
 from app.services.prompt import build_prompt
 from app.services.providers.base import NoProviderKeyError, ProviderError
@@ -312,6 +313,7 @@ async def run_agent_job(job: AgentJob) -> None:
                     user_id=job.asker_id,
                     query=question,
                     limit=8,
+                    audience_channel_id=job.scope_id if job.scope_type == "channel" else None,
                 )
             except NoProviderKeyError:
                 hits = []
@@ -384,6 +386,12 @@ async def run_agent_job(job: AgentJob) -> None:
             agent_message.body = cleaned
             agent_message.status = "complete"
             agent_message.citations = [asdict(citation) for citation in citations]
+            agent_message.trace = build_trace(
+                hits,
+                used={citation.id for citation in citations},
+                recent_count=len(recent),
+                provider=provider_name,
+            )
             if isinstance(agent_message, Message) and key_owner:
                 agent_message.key_used = {"owner": key_owner, "provider": provider_name}
             usage = UsageRecord(

@@ -72,11 +72,11 @@ async def enqueue_message_index(
 ) -> None:
     """Queue channel-message embedding/indexing."""
     if get_settings().run_jobs_inline:
-        from app.workers.messages import index_channel_message
+        from app.workers.messages import process_channel_message
 
         async def _run_inline() -> None:
             try:
-                await index_channel_message(workspace_id, channel_id, message_id, author_id)
+                await process_channel_message(workspace_id, channel_id, message_id, author_id)
             except Exception:
                 logger.exception("inline message indexing failed")
 

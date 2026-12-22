@@ -19,11 +19,19 @@ It runs fully on an in-memory **mock backend**, so no server is needed. Mock dat
 
 Routes: `/` is the public landing page (`src/app/page.tsx`, sections in `src/components/landing/`). `/app` sends a signed-in person to their first workspace, or to log in.
 
+**Demo workspace.** "Try the demo" on the landing page opens the same mock backend for one browser tab, even on a site connected to the real one (`src/lib/api/demo.ts`). The banner says the data is made up and the answers are scripted. Signing in, signing up or opening an invite leaves the demo first, so real details are never typed into it.
+
 Things to try in mock mode:
 
 | Try this | What you see |
 | --- | --- |
 | In #backend, send `@agent why did we pick redis?` | A streamed reply with citation chips; click a chip to open the source |
+| Click "Why did it say that?" under an answer | What Recolly found, what it used and what it was allowed to see |
+| In #backend, send `Let's use Postgres LISTEN/NOTIFY for live chat` | "This may go against a team decision", with a link to the original chat |
+| Right-click a message, Save as decision | The decision log, where someone confirms what the AI wrote |
+| "Catch me up" in a channel header, or next to a repository under GitHub | A short summary with sources |
+| Sidebar, Memory map | People, channels, decisions and code, and how they connect |
+| Microphone in the message box | A voice note (in mock mode the transcript is a fixed sample) |
 | Send `@agent rate limit test` | The rate-limit error with a Retry button |
 | Remove your key and the workspace key on the AI keys page, then mention `@agent` (without reloading) | The no-key error |
 | Ask `@agent` anything | The reply says whose key answered it, with Helpful 👍/👎 buttons |
@@ -64,6 +72,7 @@ Good to know:
 
 - Everyone in a workspace can read its public channels, but must join to post. New people start in the first public channel.
 - Any channel member can retry a failed answer; it runs with their own access and keys.
+- Voice notes are converted to a 16 kHz WAV in the browser (`src/lib/voice.ts`, 2 minutes at most), and the transcript goes in the message box to check before sending. Browsers only allow the microphone on HTTPS or localhost.
 - Only admins see workspace keys. Members only see which provider they can fall back to (`GET /workspaces/:id/keys/shared`).
 
 ## Where things are
@@ -104,11 +113,11 @@ Typing indicators use the `typing` socket event already in `contract.ts` (client
 
 ## Status against the spec's screen list
 
-All 17 screens are built: sign up and log in, add API key (onboarding), create workspace, invite and accept (including people who are logged out), app shell (desktop and mobile drawer), channel chat with threads, markdown, syntax-coloured code, @ and # mentions, reactions, edit and delete, unread counts and older messages, streamed agent replies with error states, private agent chat, channel settings, members and roles, my API keys, citation chips and source panel, GitHub repos, share with preview, workspace settings with the workspace key, workspace search, and the usage dashboard.
+All 17 screens are built: sign up and log in, add API key (onboarding), create workspace, invite and accept (including people who are logged out), app shell (desktop and mobile drawer), channel chat with threads, markdown, syntax-coloured code, @ and # mentions, reactions, edit and delete, unread counts and older messages, streamed agent replies with error states, private agent chat, channel settings, members and roles, my API keys, citation chips and source panel, GitHub repos, share with preview, workspace settings with the workspace key, workspace search, and the usage dashboard. Added after the spec: decision log and decision reminders, "Why did it say that?", catch-up summaries, memory map, voice notes and the demo workspace.
 
 Not built yet:
 
-- Decision log (F19), waiting on a team decision about whether the agent suggests entries on its own
+- The agent suggesting decisions on its own. People choose the chat to save, the AI writes it up, and a person confirms it (F19)
 - Notifications for mentions (needs a backend design)
 
 Note: shadcn/ui was planned, but its registry was unreachable from the build environment, so the UI components in `components/ui` are hand-written with Tailwind. You can add shadcn/ui later with `npx shadcn@latest init`.

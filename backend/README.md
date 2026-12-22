@@ -53,7 +53,8 @@ and `.env.production.example` for production placeholders. Important settings:
 - `JWT_SECRET`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`,
   `FRONTEND_ORIGIN`, `COOKIE_SECURE`.
 - `KEK_MASTER_KEY` — base64 32-byte master key for the provider-key vault.
-- `GEMINI_*`, `GROQ_*`, `EMBEDDING_DIM` — provider endpoints/models.
+- `GEMINI_*`, `GROQ_*`, `EMBEDDING_DIM` — provider endpoints/models
+  (`GROQ_TRANSCRIBE_MODEL` writes out voice notes; Gemini uses its chat model).
 - `RUN_JOBS_INLINE` — `true` for local dev (background asyncio tasks);
   `false` in production so the API enqueues to RQ and the worker consumes.
 - GitHub OAuth/App values (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
@@ -137,6 +138,20 @@ proposals run synchronously in the request.
 - For the web app: `GET /channels/{id}/messages?latest=true` and `?before=<id>` page
   back from the newest message, `GET /auth/github?redirect=true` goes straight to
   GitHub, and `POST /private-conversations/{id}/share/preview` shows the redacted text.
+
+- Decision alerts: after a message is posted or edited, the worker compares it with confirmed
+  decisions from the same or public channels, and sends `message.alert` if it goes against one.
+  `DELETE /messages/{id}/alert` dismisses it, and the workspace setting `decision_alerts` turns
+  the check off. Only messages that share words or meaning with a decision cost an AI request.
+- Explanations: `GET /messages/{id}/explanation` and `GET /private-messages/{id}/explanation`
+  list what an answer was based on. An answer in a channel only uses memory that everyone in
+  that channel may read, never the asker's private chats or other restricted channels.
+- Catch-up: `POST /channels/{id}/catch-up?days=7` and `POST /repositories/{id}/catch-up`. Without
+  an AI key they return plain facts (`written_by_ai: false`).
+- `GET /workspaces/{id}/memory-map` returns the nodes and links the caller may see.
+- Voice notes: `POST /workspaces/{id}/transcriptions` takes a WAV file (8 MB at most) as the
+  request body and returns `{"text": ...}`. The audio is not stored.
+- Migration `0007` adds the alert table and the saved explanation of each answer.
 
 ## Tests and gates
 

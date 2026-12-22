@@ -13,11 +13,13 @@ from app.api.routes import (
     decisions,
     github,
     keys,
+    memory_map,
     messages,
     onboarding,
     private_chat,
     reactions,
     search,
+    voice,
     workspace_keys,
     workspaces,
 )
@@ -116,6 +118,8 @@ def create_app() -> FastAPI:
     app.include_router(decisions.router)
     app.include_router(search.router)
     app.include_router(onboarding.router)
+    app.include_router(memory_map.router)
+    app.include_router(voice.router)
     app.include_router(private_chat.router)
     app.include_router(github.router)
     app.include_router(ws_router)
