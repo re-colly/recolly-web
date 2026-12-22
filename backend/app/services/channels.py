@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import clear_workspace_context, set_request_context
+from app.core.security import utcnow
+from app.models.channel import Channel, ChannelMember
+from app.models.membership import Membership
+
+
+class ChannelError(Exception):
+    def __init__(self, status_code: int, detail: str) -> None:
+        self.status_code = status_code
+        self.detail = detail
+
+
+async def visible_channel_ids(
+    session: AsyncSession, workspace_id: UUID, user_id: UUID
+) -> set[UUID]:
+    await set_request_context(session, user_id=user_id, workspace_id=workspace_id)
+    rows = await session.execute(
+        select(Channel.id)
+        .outerjoin(
+            ChannelMember,
+            (ChannelMember.channel_id == Channel.id) & (ChannelMember.user_id == user_id),
+        )
+        .where(
+            Channel.workspace_id == workspace_id,
+            or_(Channel.visibility == "public", ChannelMember.user_id == user_id),
+        )
+    )
+    return set(rows.scalars().all())
+
+
+async def create_channel(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    created_by: UUID,
+    name: str,
+    visibility: str,
+) -> Channel:
+    await set_request_context(session, workspace_id=workspace_id)
+    existing = await session.scalar(
+        select(Channel).where(Channel.workspace_id == workspace_id, Channel.name == name)
+    )
+    if existing is not None:
+        raise ChannelError(409, "channel name already exists")
+    channel = Channel(
+        workspace_id=workspace_id,
+        name=name,
+        visibility=visibility,
+        created_by=created_by,
+    )
+    session.add(channel)
+    await session.flush()
+    if visibility == "restricted":
+        session.add(
+            ChannelMember(workspace_id=workspace_id, channel_id=channel.id, user_id=created_by)
+        )
+        await session.flush()
+    return channel
+
+
+async def list_channels(session: AsyncSession, workspace_id: UUID, user_id: UUID) -> list[Channel]:
+    ids = await visible_channel_ids(session, workspace_id, user_id)
+    if not ids:
+        return []
+    rows = await session.execute(
+        select(Channel).where(Channel.id.in_(ids)).order_by(Channel.created_at)
+    )
+    return list(rows.scalars().all())
+
+
+async def assert_channel_access(session: AsyncSession, channel_id: UUID, user_id: UUID) -> Channel:
+    """Resolve a channel by id and enforce workspace membership plus visibility."""
+    await clear_workspace_context(session)
+    await set_request_context(session, user_id=user_id)
+    channel = await session.scalar(select(Channel).where(Channel.id == channel_id))
+    if channel is None:
+        raise ChannelError(404, "channel not found")
+    await set_request_context(session, user_id=user_id, workspace_id=channel.workspace_id)
+    membership = await session.scalar(
+        select(Membership.id).where(
+            Membership.workspace_id == channel.workspace_id,
+            Membership.user_id == user_id,
+        )
+    )
+    if membership is None:
+        raise ChannelError(404, "channel not found")
+    if channel.visibility == "restricted":
+        member = await session.scalar(
+            select(ChannelMember).where(
+                ChannelMember.channel_id == channel.id, ChannelMember.user_id == user_id
+            )
+        )
+        if member is None:
+            raise ChannelError(404, "channel not found")
+    return channel
+
+
+async def require_channel_admin(session: AsyncSession, workspace_id: UUID, user_id: UUID) -> str:
+    await set_request_context(session, user_id=user_id, workspace_id=workspace_id)
+    membership = await session.scalar(
+        select(Membership).where(
+            Membership.workspace_id == workspace_id, Membership.user_id == user_id
+        )
+    )
+    if membership is None:
+        raise ChannelError(404, "not found")
+    if membership.role not in {"owner", "admin"}:
+        raise ChannelError(403, "forbidden")
+    return membership.role
+
+
+async def update_channel(
+    session: AsyncSession,
+    *,
+    channel: Channel,
+    name: str | None,
+    visibility: str | None,
+    archived: bool | None,
+) -> Channel:
+    if name is not None and name != channel.name:
+        duplicate = await session.scalar(
+            select(Channel).where(
+                Channel.workspace_id == channel.workspace_id,
+                Channel.name == name,
+                Channel.id != channel.id,
+            )
+        )
+        if duplicate is not None:
+            raise ChannelError(409, "channel name already exists")
+        channel.name = name
+    if visibility is not None:
+        channel.visibility = visibility
+    if archived is not None:
+        channel.archived_at = utcnow() if archived else None
+    await session.flush()
+    return channel
+
+
+async def add_channel_member(
+    session: AsyncSession, *, channel: Channel, target_user_id: UUID
+) -> ChannelMember:
+    workspace_member = await session.scalar(
+        select(Membership).where(
+            Membership.workspace_id == channel.workspace_id,
+            Membership.user_id == target_user_id,
+        )
+    )
+    if workspace_member is None:
+        raise ChannelError(404, "user is not a workspace member")
+    existing = await session.scalar(
+        select(ChannelMember).where(
+            ChannelMember.channel_id == channel.id,
+            ChannelMember.user_id == target_user_id,
+        )
+    )
+    if existing is not None:
+        raise ChannelError(409, "already a channel member")
+    member = ChannelMember(
+        workspace_id=channel.workspace_id, channel_id=channel.id, user_id=target_user_id
+    )
+    session.add(member)
+    await session.flush()
+    return member
+
+
+async def remove_channel_member(
+    session: AsyncSession, *, channel: Channel, target_user_id: UUID
+) -> None:
+    member = await session.scalar(
+        select(ChannelMember).where(
+            ChannelMember.channel_id == channel.id,
+            ChannelMember.user_id == target_user_id,
+        )
+    )
+    if member is None:
+        raise ChannelError(404, "channel member not found")
+    await session.delete(member)
+    await session.flush()

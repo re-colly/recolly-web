@@ -1,0 +1,314 @@
+Product Requirements Document
+Team AI Workspace (working title)
+Version 0.1 draft | 2 December 2026 | Owner: Idaraobong Joseph
+
+
+
+1. Overview
+1.1 One line pitch
+A Discord style workspace where a dev team chats with a shared AI agent, connects GitHub
+repositories for read only review, and builds a searchable team memory of decisions, bugs
+and reasoning.
+
+1.2 Problem
+Every developer today uses AI in a private chat. Useful decisions, debugging steps and
+design reasoning stay locked in individual histories. When someone leaves, or a teammate
+asks "why did we build it this way?", the context is gone. Teams paste AI answers into Slack
+or Discord by hand, and the AI has no knowledge of what the rest of the team already
+discussed.
+
+1.3 Vision
+The team's AI conversations become a shared, permissioned knowledge base tied to the
+code. The agent answers with citations to past discussions, commits and pull requests, and
+new members can get up to speed from real team history.
+
+1.4 Positioning
+Large vendors already offer team plans, shared projects and GitHub integrations, so a
+generic shared AI workspace will be squeezed. The defensible angle is team memory with
+per conversation sharing controls, grounded in the repository. Everything else (chat, repo
+Q&A) is table stakes.
+
+
+2. Goals and Non Goals
+2.1 Goals (MVP)
+   •​   Let a team create a workspace with channels and talk to a shared agent.
+   •​   Capture all chat history natively so it can be searched and reused as memory.
+   •​   Connect GitHub repositories read only and let the agent answer questions about
+        code, PRs and commits.
+   •​   Answer "why did we decide X?" with citations to chats and commits.
+   •​   Give each member control over what personal context is shared.
+   •​   Keep platform cost near zero by using member supplied API keys (Groq, Gemini).
+
+2.2 Non Goals (MVP)
+   •​   Importing history from ChatGPT, Claude or other tools (no clean export path; revisit
+        later).
+   •​   Writing to repositories: no commits, no PR creation, no code execution.
+   •​   Voice, video or file sharing like Discord.
+   •​   Mobile apps. Responsive web only.
+
+
+
+                                 Team AI Workspace PRD | Page 1
+     •​   Enterprise features such as SSO, audit exports and compliance certifications.
+
+
+3. Users and Use Cases
+3.1 Target users
+     •​   Primary: small dev teams, student teams and startups (2 to 15 people) already using
+          AI daily and coordinating on Discord or Slack.
+     •​   Secondary: open source maintainer groups and hackathon teams.
+
+3.2 Key use cases
+ #        Use case                    Description
+ U1       Shared project chat         A team discusses a feature in a channel and the agent
+                                      contributes when mentioned.
+ U2       Decision recall             A member asks "why did we pick Redis here?" and gets an
+                                      answer citing the original discussion and commit.
+ U3       Repo review                 A member asks the agent to review a PR or explain a module
+                                      using code plus past team discussion.
+ U4       Onboarding                  A new member asks "what should I know about the payments
+                                      module?" and gets a summary from real history.
+ U5       Private to shared           A member shares one useful private conversation with a channel,
+                                      and it becomes team memory.
+
+
+4. Core Concepts
+ Concept                      Definition
+ Workspace                    Top level team space (like a Discord server). Has members, roles,
+                              channels, connected repos and settings.
+ Channel                      A chat room inside a workspace. Can be public to the workspace or
+                              restricted to selected members.
+ Member                       A user in a workspace with a role: Owner, Admin or Member.
+ Agent                        The AI assistant. Joins channels, responds when mentioned, and can
+                              query memory and connected repos.
+ Private chat                 A one to one chat between a member and the agent. Private by default
+                              and never visible to others unless shared.
+ Memory                       Indexed chunks of shared chats, repo content, PRs and commits, stored
+                              with embeddings and a visibility scope.
+ Visibility scope             Who may retrieve a memory item: only the author, a channel, or the whole
+                              workspace.
+
+
+5. Functional Requirements
+Priority: P0 must ship in MVP, P1 should ship soon after, P2 later.
+
+
+
+
+                                       Team AI Workspace PRD | Page 2
+5.1 Accounts and workspaces
+ID     Requirement                                                                    Priority
+F1     Sign up and log in with email and password, and GitHub OAuth.                  P0
+F2     Create a workspace, invite members by link or email, and manage roles.         P0
+F3     Create, rename and archive channels; set a channel as public or restricted.    P0
+F4     Workspace settings: allowed LLM providers, whether free tier keys are          P1
+       permitted, default sharing rules.
+
+5.2 Chat and agent
+ID     Requirement                                                                    Priority
+F5     Real time channel chat with message history, threads and markdown and          P0
+       code rendering.
+F6     Mention the agent (@agent) in a channel to get a streamed response             P0
+       visible to the channel.
+F7     Private chat with the agent, stored but not shared by default.                 P0
+F8     Agent responses show citations linking to source chats, files, commits or      P0
+       PRs.
+F9     Share action: a member can promote a private conversation (or selected         P0
+       messages) to a channel or the workspace memory.
+F10    Emoji reactions, message edit and delete, unread indicators.                   P1
+
+5.3 GitHub integration
+ID     Requirement                                                                    Priority
+F11    Install a GitHub App with read only permissions; admin selects which           P0
+       repositories to connect.
+F12    Index repository files, README, issues, PRs and commit messages; keep          P0
+       up to date through webhooks.
+F13    Agent can answer questions about the codebase and review a given PR            P0
+       using code plus team memory.
+F14    Link memory items to commits and PRs so decisions are traceable.               P1
+F15    Respect .gitignore style exclusions and a configurable ignore list (secrets,   P0
+       env files).
+
+5.4 Memory and search
+ID     Requirement                                                                    Priority
+F16    Chunk and embed shared messages and repo content; store with                   P0
+       workspace, channel and visibility metadata.
+F17    Retrieval always filters by the asking user's permissions before ranking       P0
+       results.
+F18    Workspace search across messages, decisions and code references.               P1
+
+
+
+
+                                 Team AI Workspace PRD | Page 3
+ ID         Requirement                                                                  Priority
+ F19        Auto generated decision log: the agent proposes a summary when a             P1
+            channel reaches a conclusion, and a member confirms it.
+ F20        Onboarding summary per repository module or channel.                         P2
+
+5.5 LLM keys and providers
+ ID         Requirement                                                                  Priority
+ F21        Members add their own API key for Gemini or Groq at signup or in settings.   P0
+ F22        Keys are encrypted at rest, never returned to the client, never logged.      P0
+ F23        Provider abstraction so adding OpenAI, Anthropic, OpenRouter or Ollama       P0
+            later needs no core changes.
+ F24        Optional workspace level key set by an admin, used as the default or as a    P1
+            fallback.
+ F25        Graceful handling of rate limits: queue, retry with backoff, fall back to    P0
+            another configured provider, show a clear message.
+ F26        Usage dashboard per member and workspace (requests and tokens).              P2
+
+
+6. LLM Provider Strategy
+6.1 Approach
+The platform does not pay for inference. Members bring their own keys. The MVP supports
+Gemini and Groq because both have free tiers, which removes the cost barrier for students
+and small teams.
+
+6.2 Known constraints
+      •​   Gemini free tier data use: Google's pricing page states that free tier content is used
+           to improve its products, while paid tier content is not. For a product built on private
+           code discussions this matters.
+      •​   Rate limits: free tiers have low and changeable limits. An agent that embeds,
+           retrieves and generates uses several requests per question, so a shared team can
+           hit limits quickly.
+      •​   Region terms: a third party tracker reports that since March 2026 Google's terms
+           only allow paid services to serve end users in the EEA, Switzerland and the UK. This
+           is unverified and must be checked against Google's own terms.
+      •​   Groq: free tier limits and data handling terms have not yet been reviewed for this
+           PRD and must be verified before launch.
+
+6.3 Product decisions that follow
+      •​   Show a clear warning when a free tier key is added: chats may be used by the
+           provider for training. Recommend a paid key for private repositories.
+      •​   Let workspace admins block free tier keys for a workspace.
+      •​   Support a workspace level key so one member's rate limit does not break shared
+           answers.
+      •​   Define a rule for whose key answers a shared question: default is the asker's key,
+           falling back to the workspace key.
+
+
+
+                                      Team AI Workspace PRD | Page 4
+   •​    Plan an optional paid plan later where the platform covers inference at a margin.
+
+
+7. Security and Privacy Requirements
+ Area                     Requirement
+ Tenant isolation         Every query is scoped by workspace ID. Cross workspace access must
+                          be impossible at the data layer, not just the API.
+ Retrieval permissions    The agent retrieves only what the asking user may see. Permission
+                          filtering happens before the LLM receives any context.
+ Private by default       Private chats are visible only to their author until explicitly shared.
+ Secret redaction         Detect and redact API keys, tokens and credentials in messages and
+                          indexed files before storage and embedding.
+ Prompt injection         Treat repository content, PR text and shared chats as untrusted.
+                          Separate instructions from data, restrict agent tools to read only, and
+                          never let retrieved text trigger actions.
+ Key storage              Encrypt provider keys with a server side key (KMS or equivalent), rotate
+                          on demand, and never include them in logs or error reports.
+ GitHub access            Read only GitHub App with minimal scopes. Repo access limited to
+                          repositories the admin selects.
+ Data deletion            Members can delete their messages and shared memory. Deleting a
+                          workspace removes all its data and embeddings.
+
+
+8. Technical Approach
+8.1 Proposed stack
+ Layer                    Choice
+ Frontend                 Next.js / React with TypeScript and Tailwind; WebSocket client for real
+                          time chat.
+ Backend API              FastAPI (Python)
+ Real time                WebSockets with Redis pub/sub for fan out.
+ Database                 PostgreSQL with pgvector for embeddings and relational data.
+ Queue and cache          Redis with a job queue (Celery, RQ or BullMQ) for indexing and webhook
+                          processing.
+ LLM layer                Provider abstraction over Gemini and Groq APIs, with streaming
+                          responses.
+ Integrations             GitHub App with webhooks for push, PR and issue events.
+ Hosting                  Docker containers on AWS or a simpler PaaS for MVP.
+
+8.2 Main data entities
+User, Workspace, Membership (role), Channel, ChannelMember, Message,
+PrivateConversation, MemoryItem (content, embedding, source, visibility scope, workspace
+ID), Repository, RepoDocument, ProviderKey (encrypted), Invite, UsageRecord.
+
+
+
+
+                                   Team AI Workspace PRD | Page 5
+8.3 Agent request flow
+   •​    User sends a message that mentions the agent.
+   •​    Backend resolves the user's permissions and the key to use.
+   •​    Retrieval runs a vector and keyword search restricted to items the user may see.
+   •​    Prompt is assembled with system rules, retrieved context marked as untrusted data,
+         and recent chat.
+   •​    Response streams back to the channel with citations stored alongside the message.
+
+
+9. Success Metrics
+Metric                               Target for first 3 months of use
+Activation                           60 percent of created workspaces invite at least 2 members
+                                     and send 20 messages in week one.
+Memory value                         Memory backed answers (with citations) make up at least 30
+                                     percent of agent replies.
+Retention                            40 percent of workspaces still active in week 4.
+Trust                                Fewer than 1 percent of shared items reported as accidentally
+                                     shared; zero cross workspace leaks.
+Quality                              At least 70 percent of citation backed answers rated helpful by
+                                     members.
+
+
+10. Risks and Mitigations
+Risk                      Impact                                 Mitigation
+Free tier limits change   Product becomes unusable or            Provider abstraction, fallbacks,
+or shrink                 unreliable for free users.             workspace keys, paid plan path.
+Free tier data use        Teams refuse to connect private        Clear warnings, admin controls to
+                          repos.                                 require paid keys, public repo and
+                                                                 student positioning first.
+Permission bug leaks      Loss of trust, potentially fatal.      Permission filter before retrieval,
+private history                                                  automated tests for cross user and
+                                                                 cross workspace access.
+Prompt injection          Agent leaks data or gives              Read only tools, untrusted data
+through repos or chats    manipulated answers.                   framing, output review, red team
+                                                                 tests.
+Crowded market            Hard to stand out against vendor       Focus on memory plus per
+                          team plans.                            conversation sharing; validate with
+                                                                 real teams early.
+Cold start                Little memory means little value at    Index repo history and PRs on day
+                          first.                                 one so the agent is useful
+                                                                 immediately.
+
+
+
+
+                                   Team AI Workspace PRD | Page 6
+11. Milestones
+Phase               Scope                                              Target
+0. Validation       Interview 5 to 10 small dev teams about how        Weeks 1 to 2
+                    they share AI context today; confirm the pain.
+1. Core chat        Auth, workspaces, channels, real time chat,        Weeks 3 to 6
+                    agent replies with a member supplied key.
+2. Repo and         GitHub App, indexing, embeddings,                  Weeks 7 to 10
+memory              permissioned retrieval, citations.
+3. Sharing and      Private to shared flow, decision log, admin        Weeks 11 to 13
+polish              controls, key warnings, rate limit handling.
+4. Closed beta      10 teams, collect metrics, fix trust and quality   Weeks 14 to 18
+                    issues.
+
+
+12. Open Questions
+   •​   Final product name and branding.
+   •​   Whose key answers a shared question by default: the asker's, or a workspace key?
+   •​   Groq free tier limits and data terms: need verification.
+   •​   Gemini free tier terms for EEA, Switzerland and UK users: need verification on
+        Google's own pages.
+   •​   Should the agent run only on mention, or also proactively suggest decision log
+        entries?
+   •​   How to handle chat history import later, given most tools lack clean export?
+
+
+
+
+                                 Team AI Workspace PRD | Page 7
+

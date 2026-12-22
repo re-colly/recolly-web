@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+Role = Literal["system", "user", "assistant"]
+ProviderErrorKind = Literal["rate_limited", "auth_failed", "quota_exhausted", "transient", "fatal"]
+
+
+@dataclass
+class ChatMessage:
+    role: Role
+    content: str
+
+
+@dataclass
+class TextDelta:
+    text: str
+    provider: str
+
+
+@dataclass
+class ProviderCapabilities:
+    streaming: bool
+    embeddings: bool
+
+
+class ProviderError(Exception):
+    def __init__(self, kind: ProviderErrorKind, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+class NoProviderKeyError(Exception):
+    pass
+
+
+class LLMProvider(Protocol):
+    name: str
+
+    def generate(
+        self, messages: list[ChatMessage], *, stream: bool = True
+    ) -> AsyncIterator[TextDelta]: ...
+
+    async def embed(self, texts: list[str]) -> list[list[float]]: ...
+
+    def capabilities(self) -> ProviderCapabilities: ...
+
+    def classify_error(self, exc: Exception) -> ProviderErrorKind: ...
