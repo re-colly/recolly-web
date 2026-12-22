@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiRequestError } from "@/lib/api";
 import { isDemo, leaveDemo } from "@/lib/api/demo";
+import { forgetInvite, invitePathFrom, pendingInvitePath, rememberInvite } from "@/lib/invite";
 import { qk, useMe } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -331,7 +332,7 @@ export function SignupView() {
     mutationFn: () => api.signup(form),
     onSuccess: (user) => {
       qc.setQueryData(qk.me, user);
-      router.replace(next ?? "/settings/keys?onboarding=1");
+      router.replace(next ?? pendingInvitePath() ?? "/settings/keys?onboarding=1");
     },
   });
   const err = signup.error instanceof ApiRequestError ? signup.error : null;
@@ -376,6 +377,8 @@ export function NewWorkspaceView() {
   const router = useRouter();
   const qc = useQueryClient();
   const [name, setName] = useState("");
+  const [inviteLink, setInviteLink] = useState("");
+  const [badLink, setBadLink] = useState(false);
   const create = useMutation({
     mutationFn: () => api.createWorkspace(name.trim()),
     onSuccess: (ws) => {
@@ -405,6 +408,30 @@ export function NewWorkspaceView() {
           Create and invite people
         </Button>
       </form>
+      <form
+        className="space-y-2 border-t border-line pt-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const path = invitePathFrom(inviteLink);
+          if (path) router.push(path);
+          else setBadLink(true);
+        }}
+      >
+        <Field label="Invited to a team?" error={badLink ? "That isn't an invite link. Ask your teammate to send it again." : undefined}>
+          <Input
+            value={inviteLink}
+            onChange={(e) => {
+              setInviteLink(e.target.value);
+              setBadLink(false);
+            }}
+            placeholder="Paste your invite link"
+            aria-invalid={badLink}
+          />
+        </Field>
+        <Button type="submit" variant="secondary" className="w-full justify-center" disabled={!inviteLink.trim()}>
+          Join with this link
+        </Button>
+      </form>
       <Link href="/app" className="block text-center text-sm text-muted hover:text-ink">
         Cancel
       </Link>
@@ -417,8 +444,10 @@ export function InviteView() {
   const router = useRouter();
   const qc = useQueryClient();
   const { data: me, isLoading } = useMe();
+  useEffect(() => rememberInvite(token), [token]);
   const accept = useMutation({
     mutationFn: () => api.acceptInvite(token),
+    onSettled: forgetInvite,
     onSuccess: (ws) => {
       void qc.invalidateQueries({ queryKey: qk.workspaces });
       router.replace(`/w/${ws.id}`);
@@ -427,7 +456,14 @@ export function InviteView() {
   const here = `/invite/${token}`;
   return (
     <AuthCard title="You're invited" subtitle="Join your team's workspace on Recolly.">
-      {accept.error && <Notice tone="danger">{(accept.error as Error).message}</Notice>}
+      {accept.error && (
+        <Notice tone="danger">
+          {(accept.error as Error).message}{" "}
+          <Link href="/app" className="font-medium underline">
+            Open Recolly
+          </Link>
+        </Notice>
+      )}
       <p className="text-sm text-muted">
         When you join, teammates can see what you post in shared channels. Your private agent chats stay private unless you share them.
       </p>
@@ -451,6 +487,9 @@ export function InviteView() {
           </Link>
         </div>
       )}
+      <Link href="/app" onClick={forgetInvite} className="block text-center text-sm text-muted hover:text-ink">
+        Not now
+      </Link>
     </AuthCard>
   );
 }

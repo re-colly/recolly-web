@@ -374,5 +374,7 @@ export function toErrorReason(reason: string): AgentErrorReason {
   if (reason === "no_key") return "no_key";
   if (reason === "auth_failed") return "key_invalid";
   if (reason === "rate_limited" || reason === "quota_exhausted") return "rate_limited";
+  if (reason === "transient") return "provider_down";
+  if (reason === "key_unreadable" || reason === "model_unavailable" || reason === "too_large") return reason;
   return "provider_error";
 }

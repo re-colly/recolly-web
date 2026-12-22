@@ -97,7 +97,11 @@ async def accept_invite(session: AsyncSession, *, raw_token: str, user: User) ->
     if invite.expires_at <= utcnow():
         raise InviteError(410, "invite expired")
     if invite.email and invite.email != user.email.lower():
-        raise InviteError(403, "invite belongs to another email")
+        raise InviteError(
+            403,
+            "this invite is for another email address. Log in with that one, "
+            "or ask your teammate for a link without an email",
+        )
 
     await set_request_context(
         session, user_id=user.id, workspace_id=invite.workspace_id, invite_token_hash=token_hash

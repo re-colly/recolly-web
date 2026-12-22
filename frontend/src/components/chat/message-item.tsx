@@ -47,6 +47,10 @@ const errorText: Record<AgentErrorReason, string> = {
   no_key: "No API key is set up for you or this workspace.",
   key_invalid: "The API key was rejected by the provider.",
   rate_limited: "The provider's rate limit was reached.",
+  key_unreadable: "The server can't open the saved AI key.",
+  model_unavailable: "The server's AI model is no longer offered by the provider.",
+  too_large: "The question and its sources were too long for this key.",
+  provider_down: "The AI provider couldn't be reached.",
   provider_error: "The AI provider returned an error.",
 };
 
