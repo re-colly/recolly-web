@@ -36,6 +36,32 @@ def test_prompt_says_repo_files_are_not_team_activity():
     assert "Sample data, mock data, fixtures and tests" in SYSTEM_PROMPT
 
 
+def test_prompt_lists_dated_repository_activity():
+    from app.models.repository import RepoDocument
+
+    pull = RepoDocument(
+        path="pulls/12",
+        content="# Fix the agent\nMerged on 2026-12-23T20:03:13Z. Opened by octocat.\n\nBody",
+    )
+    content = build_prompt("what is the latest update?", [], [], [pull])[1].content
+    assert "RECENT REPOSITORY ACTIVITY" in content
+    assert "pulls/12: # Fix the agent | Merged on 2026-12-23T20:03:13Z" in content
+    assert "Body" not in content
+
+
+def test_pull_status_names_the_latest_event():
+    from app.services.github_indexer import _pull_status
+
+    merged = {"merged_at": "2026-12-23T20:03:13Z", "user": {"login": "octocat"}}
+    assert _pull_status(merged) == (
+        "2026-12-23T20:03:13Z",
+        "Merged on 2026-12-23T20:03:13Z. Opened by octocat.",
+    )
+    assert _pull_status({"updated_at": "2026-12-22T10:00:00Z"})[1].startswith(
+        "Open, last updated on 2026-12-22T10:00:00Z"
+    )
+
+
 def test_prompt_keeps_sources_as_data():
     hit = MemoryHit(
         id=uuid.uuid4(),

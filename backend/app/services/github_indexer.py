@@ -226,6 +226,20 @@ def should_index(
     return True
 
 
+def _pull_status(pull: dict[str, Any]) -> tuple[str | None, str]:
+    """The pull request's latest dated event, and a line that says it, such as
+    "Merged on 2026-12-23T20:03:13Z by octocat"."""
+    author = (pull.get("user") or {}).get("login") or "unknown"
+    if pull.get("merged_at"):
+        when, verb = pull["merged_at"], "Merged"
+    elif pull.get("closed_at"):
+        when, verb = pull["closed_at"], "Closed without merging"
+    else:
+        when, verb = pull.get("updated_at") or pull.get("created_at"), "Open, last updated"
+    line = f"{verb} on {when}" if when else verb
+    return when, f"{line}. Opened by {author}."
+
+
 def _doc_hash(content: str) -> str:
     return hashlib.sha256(content.encode()).hexdigest()
 
@@ -446,7 +460,10 @@ async def _read_repository(repository_id: UUID) -> None:
             await save_progress()
             for pull in await client.list_pulls(repository.full_name):
                 path = f"pulls/{pull['number']}"
-                raw_content = f"# {pull.get('title', '')}\n\n{pull.get('body') or ''}".strip()
+                happened_at, status = _pull_status(pull)
+                raw_content = (
+                    f"# {pull.get('title', '')}\n{status}\n\n{pull.get('body') or ''}".strip()
+                )
                 content = redact_secrets(raw_content).text
                 document, changed = await _upsert_document(
                     session,
@@ -455,7 +472,11 @@ async def _read_repository(repository_id: UUID) -> None:
                     path=path,
                     sha=_doc_hash(content),
                     content=content,
-                    metadata={"number": pull["number"], "state": pull.get("state")},
+                    metadata={
+                        "number": pull["number"],
+                        "state": pull.get("state"),
+                        "at": happened_at,
+                    },
                     embedded=embedded,
                 )
                 seen.add(("pull", path))
@@ -479,7 +500,13 @@ async def _read_repository(repository_id: UUID) -> None:
             for commit in commits:
                 sha = commit.get("sha", "")
                 path = f"commits/{sha[:12]}"
-                content = redact_secrets(commit.get("commit", {}).get("message", "")).text
+                details = commit.get("commit") or {}
+                author = details.get("author") or {}
+                committed_at = author.get("date")
+                header = f"Commit by {author.get('name') or 'unknown'}"
+                if committed_at:
+                    header += f" on {committed_at}"
+                content = redact_secrets(f"{header}\n\n{details.get('message', '')}").text
                 document, changed = await _upsert_document(
                     session,
                     repository=repository,
@@ -487,7 +514,7 @@ async def _read_repository(repository_id: UUID) -> None:
                     path=path,
                     sha=sha,
                     content=content,
-                    metadata={"sha": sha},
+                    metadata={"sha": sha, "at": committed_at},
                     embedded=embedded,
                 )
                 seen.add(("commit", path))
