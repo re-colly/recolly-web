@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import type { AgentErrorReason, Citation, Id } from "@/lib/contract";
-import { THEME_KEY, type ThemeId } from "@/lib/themes";
+import { DEFAULT_THEME, THEME_KEY, type ThemeId } from "@/lib/themes";
 
 /** What the right-hand context panel is showing. */
 export type PanelState =
@@ -54,7 +54,7 @@ export const useUi = create<UiState>((set) => ({
   mobileNavOpen: false,
   setMobileNavOpen: (mobileNavOpen) => set({ mobileNavOpen }),
 
-  theme: "recall",
+  theme: DEFAULT_THEME,
   setTheme: (theme) => {
     if (typeof document !== "undefined") {
       document.documentElement.dataset.theme = theme;

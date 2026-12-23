@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { DEFAULT_THEME } from "@/lib/themes";
 
 /**
  * A box that "arrives" when it scrolls into view, in the current theme's style:
@@ -103,7 +104,7 @@ export function DrawBox({ children, delay = 0, className, radius = "var(--r-2xl)
       return;
     }
     const { width: w, height: h } = el.getBoundingClientRect();
-    const mode = document.documentElement.dataset.theme ?? "recall";
+    const mode = document.documentElement.dataset.theme ?? DEFAULT_THEME;
     const go = (target: Element, frames: Keyframe[], opts: KeyframeAnimationOptions) =>
       running.current.push(target.animate(frames, { fill: "both", ...opts, delay: (opts.delay ?? 0) + wait }));
     c.style.opacity = "";
