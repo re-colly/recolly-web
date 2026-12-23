@@ -24,6 +24,18 @@ def test_unknown_citation_ids_are_dropped():
     assert [citation.id for citation in citations] == ["S1"]
 
 
+def test_full_width_citation_brackets_are_kept():
+    text, citations = validate_citations(
+        "Shipped in PR 18 【S1】 and 【 S2 】.", allowed={"S1", "S2"}
+    )
+    assert text == "Shipped in PR 18 [S1] and [S2]."
+    assert [citation.id for citation in citations] == ["S1", "S2"]
+
+
+def test_prompt_says_repo_files_are_not_team_activity():
+    assert "Sample data, mock data, fixtures and tests" in SYSTEM_PROMPT
+
+
 def test_prompt_keeps_sources_as_data():
     hit = MemoryHit(
         id=uuid.uuid4(),
