@@ -4,7 +4,9 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-CITATION_RE = re.compile(r"\[S(\d+)\]")
+# Models write citations as [S1], and some (such as gpt-oss on Groq) as 【S1】 with
+# full-width brackets. Both become [S1].
+CITATION_RE = re.compile(r"[\[【]\s*S(\d+)\s*[\]】]")
 
 
 @dataclass
