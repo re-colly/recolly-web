@@ -63,7 +63,9 @@ async def index_memory(
     model = get_settings().gemini_embedding_model
     for chunk, vector in zip(chunks, embeddings, strict=True):
         repo_ref = dict(chunk.repo_ref) if chunk.repo_ref else None
-        extracted = extract_repo_ref(chunk.content)
+        # Repository documents already carry their own PR or commit. Guessing one from the
+        # text would label a file that mentions "PR #18" as that pull request.
+        extracted = {} if source_type == "repo" else extract_repo_ref(chunk.content)
         if extracted:
             if repo_ref is None:
                 repo_ref = extracted

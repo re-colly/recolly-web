@@ -14,6 +14,7 @@ from app.core.metrics import increment, observe
 from app.models.membership import Membership
 from app.models.message import Message, PrivateConversation, PrivateMessage
 from app.models.provider_key import ProviderKey
+from app.models.repository import RepoDocument
 from app.models.usage import UsageRecord
 from app.models.workspace import Workspace
 from app.services.citations import validate_citations
@@ -105,6 +106,23 @@ async def _recent_channel_messages(
         .limit(12)
     )
     return list(reversed(rows.scalars().all()))
+
+
+async def _recent_repo_activity(session: AsyncSession, workspace_id: UUID) -> list[RepoDocument]:
+    """The newest pull requests and commits of the workspace's repositories, so questions such
+    as "what is the latest update?" are answered by date and not by what reads alike."""
+    happened_at = RepoDocument.metadata_json["at"].astext
+    rows = await session.execute(
+        select(RepoDocument)
+        .where(
+            RepoDocument.workspace_id == workspace_id,
+            RepoDocument.kind.in_(("pull", "commit")),
+            happened_at.is_not(None),
+        )
+        .order_by(happened_at.desc())
+        .limit(8)
+    )
+    return list(rows.scalars().all())
 
 
 async def _recent_private_messages(
@@ -322,7 +340,8 @@ async def run_agent_job(job: AgentJob) -> None:
             if job.scope_type == "private":
                 hits = [hit for hit in hits if hit.scope_type != "channel"]
 
-            prompt = build_prompt(question, hits, recent)
+            activity = await _recent_repo_activity(session, job.workspace_id)
+            prompt = build_prompt(question, hits, recent, activity)
             agent_message = await _create_agent_message(session, job, thread_root_id=thread_root_id)
             await session.commit()
             await set_request_context(session, user_id=job.asker_id, workspace_id=job.workspace_id)

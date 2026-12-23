@@ -237,8 +237,8 @@ function describe(s: Source, workspaceId: Id): { kind: CitationKind; title: stri
   // Chat messages can mention a PR or commit too; only indexed repositories have a "repository".
   if (ref?.repository) {
     const github = `https://github.com/${ref.repository}`;
-    if (ref.pr_number) return { kind: "pr", title: `PR #${ref.pr_number}`, url: `${github}/pull/${ref.pr_number}` };
-    if (ref.issue_number) return { kind: "issue", title: `Issue #${ref.issue_number}`, url: `${github}/issues/${ref.issue_number}` };
+    if (ref.pr_number && ref.document_kind !== "file") return { kind: "pr", title: `PR #${ref.pr_number}`, url: `${github}/pull/${ref.pr_number}` };
+    if (ref.issue_number && ref.document_kind !== "file") return { kind: "issue", title: `Issue #${ref.issue_number}`, url: `${github}/issues/${ref.issue_number}` };
     if (ref.document_kind === "commit" && ref.commit_sha) {
       return { kind: "commit", title: `Commit ${ref.commit_sha.slice(0, 7)}`, url: `${github}/commit/${ref.commit_sha}` };
     }
