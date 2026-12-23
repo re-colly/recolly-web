@@ -112,7 +112,7 @@ export default function LandingPage() {
               <span className="pulse-ring h-1.5 w-1.5 rounded-full bg-accent" /> Team chat + an AI that remembers
             </p>
             <h1 className="font-display text-5xl leading-[1.05] font-bold tracking-tight sm:text-6xl">
-              Your team&apos;s memory, <span className="text-accent">on call.</span>
+              Your team&apos;s memory, <span className="whitespace-nowrap text-accent">on call.</span>
             </h1>
             <p className="max-w-lg text-lg text-muted">
               Recolly is a workspace with a shared AI agent. It remembers what your team decided, reads your GitHub repos, and shows you
