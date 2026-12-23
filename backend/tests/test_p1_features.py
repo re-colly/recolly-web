@@ -810,6 +810,9 @@ async def test_repository_memory_refs_include_commit_pr_and_issue_traceability(
                 }
             ]
 
+        async def get_pull_files(self, full_name: str, number: int):
+            return [{"filename": "frontend/src/app.tsx"}, {"filename": "backend/app/main.py"}]
+
         async def list_commits(self, full_name: str, ref: str):
             return [{"sha": commit_sha, "commit": {"message": "initial commit"}}]
 
@@ -834,6 +837,9 @@ async def test_repository_memory_refs_include_commit_pr_and_issue_traceability(
     assert refs_by_path["issues/3"]["issue_number"] == 3
     assert refs_by_path["pulls/7"]["pr_number"] == 7
     assert refs_by_path["pulls/7"]["commit_sha"] == pull_sha
+    pull_text = next(c.content for c in captured if (c.repo_ref or {}).get("path") == "pulls/7")
+    assert "Changed 2 files in backend/, frontend/." in pull_text
+    assert "- frontend/src/app.tsx" in pull_text
     commit_ref = refs_by_path[f"commits/{commit_sha[:12]}"]
     assert commit_ref["commit_sha"] == commit_sha
     assert commit_ref["document_kind"] == "commit"

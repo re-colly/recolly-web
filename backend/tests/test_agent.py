@@ -62,6 +62,15 @@ def test_pull_status_names_the_latest_event():
     )
 
 
+def test_changed_files_are_summarised_by_area():
+    from app.services.github_indexer import _files_text
+
+    summary, listing = _files_text(["frontend/a.ts", "frontend/b.ts", "README.md"])
+    assert summary == "Changed 3 files in README.md, frontend/."
+    assert "- frontend/b.ts" in listing
+    assert _files_text([]) == ("", "")
+
+
 def test_prompt_keeps_sources_as_data():
     hit = MemoryHit(
         id=uuid.uuid4(),

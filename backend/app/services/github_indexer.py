@@ -97,6 +97,9 @@ BINARY_EXTENSIONS = {
 }
 MAX_FILE_BYTES = 1_000_000
 FILES_AT_ONCE = 10
+# Changed files are asked for on the newest pull requests only, one GitHub call each.
+PULLS_WITH_FILES = 50
+FILES_LISTED = 40
 
 
 @dataclass
@@ -238,6 +241,49 @@ def _pull_status(pull: dict[str, Any]) -> tuple[str | None, str]:
         when, verb = pull.get("updated_at") or pull.get("created_at"), "Open, last updated"
     line = f"{verb} on {when}" if when else verb
     return when, f"{line}. Opened by {author}."
+
+
+async def _pull_files(
+    session: AsyncSession,
+    client: GitHubClient,
+    repository: Repository,
+    pull: dict[str, Any],
+    *,
+    path: str,
+    fetch: bool,
+) -> list[str]:
+    """The paths a pull request changed. A pull request that hasn't changed since the last
+    read keeps the list it had, so a read asks GitHub only about new or updated ones."""
+    existing = await session.scalar(
+        select(RepoDocument).where(
+            RepoDocument.repository_id == repository.id,
+            RepoDocument.kind == "pull",
+            RepoDocument.path == path,
+        )
+    )
+    saved = (existing.metadata_json or {}) if existing is not None else {}
+    if "files" in saved and saved.get("updated_at") == pull.get("updated_at"):
+        return list(saved["files"])
+    if not fetch:
+        return list(saved.get("files") or [])
+    try:
+        changed = await client.get_pull_files(repository.full_name, pull["number"])
+    except Exception:  # a missing list must not stop the rest of the read
+        logger.warning("could not list files of %s#%s", repository.full_name, pull["number"])
+        return list(saved.get("files") or [])
+    return [item["filename"] for item in changed if item.get("filename")]
+
+
+def _files_text(files: list[str]) -> tuple[str, str]:
+    """A one-line summary such as "Changed 3 files in backend/, frontend/." and the list."""
+    if not files:
+        return "", ""
+    areas = sorted({f"{name.split('/', 1)[0]}/" if "/" in name else name for name in files})
+    noun = "file" if len(files) == 1 else "files"
+    summary = f"Changed {len(files)} {noun} in {', '.join(areas[:6])}."
+    shown = files[:FILES_LISTED]
+    more = f"\n- and {len(files) - len(shown)} more" if len(files) > len(shown) else ""
+    return summary, "\n\nChanged files:\n" + "\n".join(f"- {name}" for name in shown) + more
 
 
 def _doc_hash(content: str) -> str:
@@ -458,12 +504,24 @@ async def _read_repository(repository_id: UUID) -> None:
                     )
 
             await save_progress()
-            for pull in await client.list_pulls(repository.full_name):
+            pulls = await client.list_pulls(repository.full_name)
+            for position, pull in enumerate(pulls):
                 path = f"pulls/{pull['number']}"
                 happened_at, status = _pull_status(pull)
-                raw_content = (
-                    f"# {pull.get('title', '')}\n{status}\n\n{pull.get('body') or ''}".strip()
+                files = await _pull_files(
+                    session,
+                    client,
+                    repository,
+                    pull,
+                    path=path,
+                    fetch=position < PULLS_WITH_FILES,
                 )
+                summary, file_list = _files_text(files)
+                if summary:
+                    status = f"{status} {summary}"
+                raw_content = (
+                    f"# {pull.get('title', '')}\n{status}\n\n{pull.get('body') or ''}{file_list}"
+                ).strip()
                 content = redact_secrets(raw_content).text
                 document, changed = await _upsert_document(
                     session,
@@ -476,6 +534,8 @@ async def _read_repository(repository_id: UUID) -> None:
                         "number": pull["number"],
                         "state": pull.get("state"),
                         "at": happened_at,
+                        "updated_at": pull.get("updated_at"),
+                        "files": files,
                     },
                     embedded=embedded,
                 )
