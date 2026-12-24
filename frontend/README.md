@@ -99,13 +99,13 @@ src/
 
 ## Themes
 
-There are three themes, picked with `data-theme` on `<html>` and saved in localStorage on the device:
+There are three themes, picked with `data-theme` on `<html>` and saved in localStorage on the device. New visitors get `DEFAULT_THEME` from `src/lib/themes.ts`:
 
 | Theme | Look | Agent sources shown as |
 | --- | --- | --- |
-| `recall` (default) | Ink and lime, Space Grotesk headings | A connected trail above the answer |
+| `signal` (default) | Black terminal, amber and cyan, all monospace, scanlines | A source list under the answer |
+| `recall` | Ink and lime, Space Grotesk headings | A connected trail above the answer |
 | `notebook` | Paper and forest green, Fraunces serif | Side notes next to the answer (wide screens) |
-| `signal` | Black terminal, amber and cyan, all monospace, scanlines | A source list under the answer |
 
 All colours, fonts and corner radii are CSS variables in `src/app/globals.css`, so a theme is one block there; components only use the tokens. The logo (`src/components/ui/logo.tsx`) has one drawing per theme, and CSS shows the right one. A small script in `layout.tsx` applies the saved theme before the page paints. Motion is turned off for people who set "reduce motion" in their OS.
 

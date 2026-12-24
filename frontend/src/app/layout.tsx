@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { Providers } from "./providers";
 import { ThemeInit } from "@/components/theme-init";
-import { themeBootScript } from "@/lib/themes";
+import { DEFAULT_THEME, themeBootScript } from "@/lib/themes";
 
 export const metadata: Metadata = {
   title: "Recolly",
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className="h-full antialiased" data-theme="recall" suppressHydrationWarning>
+    <html lang="en" className="h-full antialiased" data-theme={DEFAULT_THEME} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
       </head>

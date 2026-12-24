@@ -8,9 +8,9 @@
 
 /*
  * Recolly themes. Pick one with data-theme on <html>:
- *   recall   (default) ink and lime, Space Grotesk
+ *   recall   ink and lime, Space Grotesk
  *   notebook paper and forest green, Fraunces serif
- *   signal   black terminal, amber and cyan, all mono
+ *   signal   (default) black terminal, amber and cyan, all mono
  * Every component reads these tokens, so a theme is only this block.
  */
 :root,
